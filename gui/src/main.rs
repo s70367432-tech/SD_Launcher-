@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 //! SD LAUNCHER — Native Rust desktop UI built with egui/eframe.
 //!
 //! Connects directly to `sd_launcher_core` for real accounts, RAM validation,
