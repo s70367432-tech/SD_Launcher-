@@ -552,6 +552,28 @@ impl eframe::App for SdLauncherApp {
                 ui.separator();
                 ui.label("Optimization notes:");
                 for note in &self.recommendation.performance_notes { ui.label(format!("• {note}")); }
+                ui.separator();
+                ui.heading("Launcher preferences");
+                let mut auto_optimize = self.state.config.auto_optimize;
+                if ui.checkbox(&mut auto_optimize, "Auto-detect and recommend settings").changed() {
+                    self.state.config.auto_optimize = auto_optimize;
+                    let _ = self.state.config.save(&self.state.layout);
+                }
+                let mut check_updates = self.state.config.check_updates;
+                if ui.checkbox(&mut check_updates, "Check for launcher updates").changed() {
+                    self.state.config.check_updates = check_updates;
+                    let _ = self.state.config.save(&self.state.layout);
+                }
+                let mut console_visible = self.state.config.console_visible;
+                if ui.checkbox(&mut console_visible, "Show console by default").changed() {
+                    self.state.config.console_visible = console_visible;
+                    let _ = self.state.config.save(&self.state.layout);
+                }
+                let mut concurrency = self.state.config.download_concurrency as i32;
+                if ui.add(egui::Slider::new(&mut concurrency, 1..=8).text("Download concurrency")).changed() {
+                    self.state.config.download_concurrency = concurrency as usize;
+                    let _ = self.state.config.save(&self.state.layout);
+                }
                 if ui.button("Apply recommended RAM to selected profile").clicked() {
                     if let Some(id) = self.state.installations.selected.clone() {
                         if let Ok(profile) = self.state.installations.get_mut(&id) {
