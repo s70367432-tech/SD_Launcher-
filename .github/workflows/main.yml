@@ -31,36 +31,3 @@ jobs:
           name: SDLauncher-Windows
           path: target/release/SDLauncher.exe
           if-no-files-found: error
-
-name: SD Launcher Windows Build
-
-on:
-  push:
-    branches:
-      - main
-  workflow_dispatch:
-
-permissions:
-  contents: read
-
-jobs:
-  build:
-    name: Build SDLauncher.exe
-    runs-on: windows-latest
-
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Build SD Launcher
-        run: cargo build --release -p sd_launcher_gui --bin SDLauncher
-
-      - name: Upload Windows EXE
-        uses: actions/upload-artifact@v4
-        with:
-          name: SDLauncher-Windows
-          path: target/release/SDLauncher.exe
-          if-no-files-found: error
