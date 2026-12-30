@@ -1014,29 +1014,17 @@ impl eframe::App for SdLauncherApp {
                                 _ => profile.shaderpacks_dir(&self.state.layout),
                             };
                             let source = std::path::PathBuf::from(self.import_path.trim());
-                            let extension = source.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-                            let valid = match page {
-                                Page::Mods => extension == "jar",
-                                _ => extension == "zip",
+                            let result = match page {
+                                Page::Mods => sd_launcher_core::mods::import_mod(&source, &destination_dir),
+                                Page::ResourcePacks => sd_launcher_core::resourcepacks::import_pack(&source, &destination_dir),
+                                _ => sd_launcher_core::shaders::import_shader(&source, &destination_dir),
                             };
-                            if !valid {
-                                self.status = if page == Page::Mods {
-                                    "Mods must be .jar files.".into()
-                                } else {
-                                    "Resource packs and shaders must be .zip files.".into()
-                                };
-                            } else if !source.is_file() {
-                                self.status = "File not found. Check the full file path.".into();
-                            } else {
-                                let _ = std::fs::create_dir_all(&destination_dir);
-                                let destination = destination_dir.join(source.file_name().unwrap_or_default());
-                                match std::fs::copy(&source, &destination) {
-                                    Ok(_) => {
-                                        self.status = format!("Imported {}.", destination.display());
-                                        self.import_path.clear();
-                                    }
-                                    Err(e) => self.status = format!("Import failed: {e}"),
+                            match result {
+                                Ok(path) => {
+                                    self.status = format!("Imported {}.", path.display());
+                                    self.import_path.clear();
                                 }
+                                Err(e) => self.status = format!("Import failed: {e}"),
                             }
                         } else {
                             self.status = "Create or select an installation profile first.".into();
@@ -1051,14 +1039,39 @@ impl eframe::App for SdLauncherApp {
                         _ => profile.shaderpacks_dir(&self.state.layout),
                     };
                     ui.small(format!("Folder: {}", directory.display()));
-                    if let Ok(entries) = std::fs::read_dir(&directory) {
-                        for entry in entries.flatten() {
-                            if entry.path().is_file() {
-                                ui.label(entry.file_name().to_string_lossy().to_string());
-                            }
-                        }
-                    } else {
+                    let entries: Vec<(std::path::PathBuf, String, bool)> = match page {
+                        Page::Mods => sd_launcher_core::mods::list_mods(&directory)
+                            .map(|v| v.into_iter().map(|e| (e.path, e.file_name, e.enabled)).collect()).unwrap_or_default(),
+                        Page::ResourcePacks => sd_launcher_core::resourcepacks::list_packs(&directory)
+                            .map(|v| v.into_iter().map(|e| (e.path, e.file_name, e.enabled)).collect()).unwrap_or_default(),
+                        _ => sd_launcher_core::shaders::list_shaders(&directory)
+                            .map(|v| v.into_iter().map(|e| (e.path, e.file_name, e.enabled)).collect()).unwrap_or_default(),
+                    };
+                    if entries.is_empty() {
                         ui.label("No files installed yet.");
+                    }
+                    for (path, name, enabled) in entries {
+                        ui.horizontal(|ui| {
+                            ui.label(&name);
+                            if ui.small_button(if enabled { "Disable" } else { "Enable" }).clicked() {
+                                let result = match page {
+                                    Page::Mods => sd_launcher_core::mods::set_enabled(&path, !enabled),
+                                    Page::ResourcePacks => sd_launcher_core::resourcepacks::set_enabled(&path, !enabled),
+                                    _ => sd_launcher_core::shaders::set_enabled(&path, !enabled),
+                                };
+                                self.status = result.map(|p| format!("Updated {}.", p.display()))
+                                    .unwrap_or_else(|e| format!("Could not update file: {e}"));
+                            }
+                            if ui.small_button("Remove").clicked() {
+                                let result = match page {
+                                    Page::Mods => sd_launcher_core::mods::remove_mod(&path),
+                                    Page::ResourcePacks => sd_launcher_core::resourcepacks::remove_pack(&path),
+                                    _ => sd_launcher_core::shaders::remove_shader(&path),
+                                };
+                                self.status = result.map(|_| format!("Removed {name}."))
+                                    .unwrap_or_else(|e| format!("Could not remove file: {e}"));
+                            }
+                        });
                     }
                 } else {
                     ui.label("Select an installation profile to view its files.");
