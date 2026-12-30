@@ -310,9 +310,16 @@ impl eframe::App for SdLauncherApp {
                                         let runtimes = sd_launcher_core::java::detect_java_runtimes();
                                         let java = sd_launcher_core::java::select_best_runtime(&runtimes, version.required_java_major())
                                             .ok_or_else(|| format!("Java {} or newer was not found. Install a compatible 64-bit Java runtime and try again.", version.required_java_major()))?;
+                                        let progress_sender = progress_tx.clone();
+                                        let callback: sd_launcher_core::error::ProgressCallback =
+                                            std::sync::Arc::new(move |p| {
+                                                let percent = p.percent().map(|v| format!("{v}%")).unwrap_or_else(|| "…".into());
+                                                let speed = (p.bytes_per_sec / 1024.0).max(0.0);
+                                                let _ = progress_sender.send(format!("{} — {} — {:.0} KB/s", p.label, percent, speed));
+                                            });
                                         let install = sd_launcher_core::minecraft::version::install_version(
                                             &version, &layout, &sd_launcher_core::minecraft::libraries::RuleContext::windows(),
-                                            None, None
+                                            Some(callback), None
                                         ).await.map_err(|e| e.to_string())?;
                                         let plan = sd_launcher_core::minecraft::launch::build_launch_plan(
                                             &sd_launcher_core::minecraft::launch::LaunchRequest {
