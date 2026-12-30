@@ -594,10 +594,10 @@ impl eframe::App for SdLauncherApp {
                             self.status = format!("Selected account: {username}");
                         }
                         if selected { ui.label("✓ Active"); }
-                        if ui.small_button("Delete").clicked() {
-                            let _ = self.state.installations.remove(&id);
-                            let _ = self.state.installations.save(&self.state.layout);
-                            self.status = format!("Profile '{}' deleted.", name);
+                        if ui.small_button("Remove").clicked() {
+                            let _ = self.state.accounts.remove(&id);
+                            let _ = self.state.accounts.save(&self.state.layout);
+                            self.status = format!("Account '{}' removed from this launcher.", username);
                         }
                     });
                 }
