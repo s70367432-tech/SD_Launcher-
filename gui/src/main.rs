@@ -79,6 +79,10 @@ struct SdLauncherApp {
     auth_rx: Option<Receiver<AuthMessage>>,
     auth_code: String,
     auth_url: String,
+    modrinth_query: String,
+    modrinth_type: String,
+    modrinth_rx: Option<Receiver<Result<Vec<sd_launcher_core::modrinth::SearchHit>, String>>>,
+    modrinth_results: Vec<sd_launcher_core::modrinth::SearchHit>,
 }
 
 impl SdLauncherApp {
@@ -103,6 +107,10 @@ impl SdLauncherApp {
             auth_rx: None,
             auth_code: String::new(),
             auth_url: String::new(),
+            modrinth_query: String::new(),
+            modrinth_type: "Mod".into(),
+            modrinth_rx: None,
+            modrinth_results: Vec::new(),
         }
     }
 
@@ -125,6 +133,23 @@ impl eframe::App for SdLauncherApp {
             Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
                 self.status = "Launch task stopped unexpectedly.".into();
                 self.launch_rx = None;
+            }
+            _ => {}
+        }
+        let modrinth_result = self.modrinth_rx.as_ref().map(|rx| rx.try_recv());
+        match modrinth_result {
+            Some(Ok(Ok(results))) => {
+                self.status = format!("Modrinth: {} projects found.", results.len());
+                self.modrinth_results = results;
+                self.modrinth_rx = None;
+            }
+            Some(Ok(Err(error))) => {
+                self.status = format!("Modrinth search failed: {error}");
+                self.modrinth_rx = None;
+            }
+            Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+                self.status = "Modrinth search stopped unexpectedly.".into();
+                self.modrinth_rx = None;
             }
             _ => {}
         }
@@ -422,6 +447,71 @@ impl eframe::App for SdLauncherApp {
                 ui.label(format!("Render distance: {}", self.recommendation.render_distance));
                 ui.label(format!("Simulation distance: {}", self.recommendation.simulation_distance));
                 ui.label(format!("Graphics: {}", self.recommendation.graphics));
+            }
+            Page::Modrinth => {
+                ui.heading("Modrinth Project Browser");
+                ui.label("Search mods, modpacks, resource packs and shaders from Modrinth.");
+                ui.horizontal(|ui| {
+                    ui.label("Type:");
+                    egui::ComboBox::from_id_source("modrinth_type")
+                        .selected_text(&self.modrinth_type)
+                        .show_ui(ui, |ui| {
+                            for kind in ["Mod", "Modpack", "ResourcePack", "Shader"] {
+                                ui.selectable_value(&mut self.modrinth_type, kind.into(), kind);
+                            }
+                        });
+                    ui.add(egui::TextEdit::singleline(&mut self.modrinth_query)
+                        .hint_text("Search Modrinth...").desired_width(300.0));
+                    if ui.add_enabled(self.modrinth_rx.is_none() && !self.modrinth_query.trim().is_empty(),
+                        egui::Button::new("Search")).clicked() {
+                        let query = self.modrinth_query.trim().to_string();
+                        let kind = match self.modrinth_type.as_str() {
+                            "Modpack" => sd_launcher_core::modrinth::ProjectType::Modpack,
+                            "ResourcePack" => sd_launcher_core::modrinth::ProjectType::ResourcePack,
+                            "Shader" => sd_launcher_core::modrinth::ProjectType::Shader,
+                            _ => sd_launcher_core::modrinth::ProjectType::Mod,
+                        };
+                        let (tx, rx) = mpsc::channel();
+                        self.modrinth_rx = Some(rx);
+                        self.status = "Searching Modrinth...".into();
+                        std::thread::spawn(move || {
+                            let result = (|| -> Result<Vec<sd_launcher_core::modrinth::SearchHit>, String> {
+                                let runtime = tokio::runtime::Builder::new_multi_thread()
+                                    .enable_all().build().map_err(|e| e.to_string())?;
+                                runtime.block_on(async move {
+                                    let client = sd_launcher_core::modrinth::ModrinthClient::new();
+                                    let response = client.search(&query, kind, None, None, 20)
+                                        .await.map_err(|e| e.to_string())?;
+                                    Ok(response.hits)
+                                })
+                            })();
+                            let _ = tx.send(result);
+                        });
+                    }
+                });
+                ui.separator();
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    for hit in &self.modrinth_results {
+                        ui.group(|ui| {
+                            ui.horizontal(|ui| {
+                                ui.strong(&hit.title);
+                                ui.label(format!("by {}", hit.author));
+                                ui.hyperlink_to("Open on Modrinth", format!("https://modrinth.com/{}/{}",
+                                    hit.project_type, hit.slug));
+                            });
+                            ui.label(&hit.description);
+                            ui.small(format!("Downloads: {}", hit.downloads));
+                        });
+                    }
+                });
+            }
+            Page::Mods | Page::ResourcePacks | Page::Shaders => {
+                ui.heading(other.label());
+                ui.label("Project discovery is available in the Modrinth browser. Local import and one-click installation are the next integration step.");
+            }
+            Page::Downloads => {
+                ui.heading("Downloads");
+                ui.label("Minecraft installation runs in the background. Download queue and progress details are being added.");
             }
             other => {
                 ui.heading(other.label());
