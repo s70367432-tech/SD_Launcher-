@@ -626,8 +626,8 @@ impl eframe::App for SdLauncherApp {
                     }
                 });
             }
-            Page::Mods | Page::ResourcePacks | Page::Shaders => {
-                ui.heading(other.label());
+            page @ (Page::Mods | Page::ResourcePacks | Page::Shaders) => {
+                ui.heading(page.label());
                 let folder_name = match other {
                     Page::Mods => "mods",
                     Page::ResourcePacks => "resourcepacks",
@@ -685,7 +685,7 @@ impl eframe::App for SdLauncherApp {
                     if let Ok(entries) = std::fs::read_dir(&directory) {
                         for entry in entries.flatten() {
                             if entry.path().is_file() {
-                                ui.label(entry.file_name().to_string_lossy());
+                                ui.label(entry.file_name().to_string_lossy().to_string());
                             }
                         }
                     } else {
