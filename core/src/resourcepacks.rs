@@ -55,7 +55,7 @@ pub fn import_pack(source_zip: &Path, dir: &Path) -> Result<PathBuf> {
     // Validate ZIP structure to reject corrupted files early.
     let file = std::fs::File::open(source_zip)?;
     let _archive = zip::ZipArchive::new(file)
-        .map_err(|e| Error::Archive(format!("Invalid resource pack ZIP: {e}")))?;
+        ?;
 
     std::fs::create_dir_all(dir)?;
     let name = source_zip

@@ -152,6 +152,24 @@ impl InstallationStore {
         Self::default()
     }
 
+    /// Load installation profiles from disk, starting empty when no file exists.
+    pub fn load(layout: &crate::paths::Layout) -> Result<Self> {
+        let path = layout.installations.join("installations.json");
+        if !path.exists() {
+            return Ok(Self::new());
+        }
+        let data = std::fs::read_to_string(path)?;
+        Ok(serde_json::from_str(&data)?)
+    }
+
+    /// Persist installation profiles to disk.
+    pub fn save(&self, layout: &crate::paths::Layout) -> Result<()> {
+        std::fs::create_dir_all(&layout.installations)?;
+        let data = serde_json::to_string_pretty(self)?;
+        std::fs::write(layout.installations.join("installations.json"), data)?;
+        Ok(())
+    }
+
     /// Create and persist a default Vanilla profile if none exists.
     pub fn ensure_default(&mut self, default_ram_mb: u32) {
         if self.installations.is_empty() {
@@ -180,9 +198,10 @@ impl InstallationStore {
             inst.id = uuid::Uuid::new_v4().to_string();
         }
         self.installations.retain(|i| i.id != inst.id);
+        let new_id = inst.id.clone();
         self.installations.push(inst);
         if self.selected.is_none() {
-            self.selected = Some(inst.id.clone());
+            self.selected = Some(new_id);
         }
     }
 
@@ -215,7 +234,7 @@ impl InstallationStore {
     pub fn selected(&self) -> Option<&Installation> {
         self.selected
             .as_ref()
-            .and_then(|id| self.installations.iter().find(|i| i.id == id))
+            .and_then(|id| self.installations.iter().find(|i| i.id == *id))
     }
 
     pub fn set_selected(&mut self, id: &str) -> Result<()> {

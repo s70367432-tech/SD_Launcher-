@@ -26,10 +26,11 @@ impl AppState {
     /// Load launcher state from an explicit root directory (useful for tests).
     pub fn load_at(root: std::path::PathBuf) -> Result<Self> {
         let layout = Layout::new(&root);
-        layout.ensure_dirs()?;
-        let config = AppConfig::load(&layout)?;
+        layout.ensure()?;
+        let config = AppConfig::load(&layout);
         let accounts = AccountStore::load(&layout)?;
-        let installations = InstallationStore::load(&layout)?;
+        let mut installations = InstallationStore::load(&layout)?;
+        installations.ensure_default(config.default_ram_mb);
         Ok(Self {
             layout,
             config,

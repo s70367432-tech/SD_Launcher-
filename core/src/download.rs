@@ -168,7 +168,8 @@ pub async fn download_file(
 /// Verify an existing file's SHA-1 against an expected value.
 pub fn verify_file(path: &Path, expected_sha1: Option<&str>) -> Result<bool> {
     match expected_sha1 {
-        None | Some(e) if e.is_empty() => Ok(true),
+        None => Ok(true),
+        Some(e) if e.is_empty() => Ok(true),
         Some(e) => {
             let actual = sha1_file(path)?;
             Ok(digest_matches(&Some(e.to_string()), &actual))

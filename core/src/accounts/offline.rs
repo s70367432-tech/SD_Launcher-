@@ -70,10 +70,11 @@ pub fn create(username: &str) -> Result<OfflineAccount> {
             "username may only contain letters, numbers, _ and -",
         ));
     }
+    let player_uuid = offline_uuid(&name);
     Ok(OfflineAccount {
         id: uuid::Uuid::new_v4().to_string(),
         username: name,
-        uuid: offline_uuid(&name),
+        uuid: player_uuid,
         created: chrono::Utc::now(),
     })
 }

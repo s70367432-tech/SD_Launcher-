@@ -288,7 +288,7 @@ pub async fn poll_for_token(
 ) -> Result<TokenResponse> {
     let deadline = Utc::now() + Duration::seconds(max_wait_secs as i64);
     loop {
-        match exchange_once(device_code, client_id).await? {
+        match exchange_once(&device_code.device_code, client_id).await? {
             PollOutcome::Token(t) => return Ok(t),
             PollOutcome::Pending => {
                 if let Some(l) = listener {
@@ -461,7 +461,7 @@ pub async fn authenticate(
         id: uuid::Uuid::new_v4().to_string(),
         microsoft_id: uhs1,
         username,
-        uuid,
+        uuid: uuid.clone(),
         access_token: mc,
         access_token_expires: Utc::now() + Duration::seconds(token.expires_in as i64),
         refresh_token: token.refresh_token.unwrap_or_default(),

@@ -1,11 +1,11 @@
 //! Installing a Minecraft version: planning downloads, fetching libraries,
 //! assets and native binaries, and extracting natives.
 
-use crate::download::{download_file, extract_zip, DownloadTask, ProgressCallback};
-use crate::error::{Error, ProgressPhase, Result};
+use crate::download::{download_file, extract_zip, DownloadTask};
+use crate::error::{Error, ProgressCallback, ProgressPhase, Result};
 use crate::minecraft::assets::{asset_object_path, asset_object_url, fetch_asset_index};
 use crate::minecraft::libraries::{
-    eval_rules, library_path, library_url, native_classifier, native_path, native_url, Library,
+    eval_rules, library_path, library_url, native_classifier, native_path, native_url,
 };
 use crate::minecraft::manifest::{AssetIndexRef, VersionInfo};
 use crate::paths::Layout;

@@ -77,6 +77,31 @@ impl AccountStore {
         Self::default()
     }
 
+    /// Load accounts from the encrypted account store. Missing files start empty.
+    pub fn load(layout: &crate::paths::Layout) -> Result<Self> {
+        let path = layout.accounts.join("accounts.enc");
+        if !path.exists() {
+            return Ok(Self::new());
+        }
+        let encrypted = std::fs::read_to_string(path)?;
+        let vault = crate::crypto::Vault::open(&layout.accounts)?;
+        vault.decrypt_json(&encrypted)
+    }
+
+    /// Save accounts encrypted at rest using the launcher vault.
+    pub fn save(&self, layout: &crate::paths::Layout) -> Result<()> {
+        std::fs::create_dir_all(&layout.accounts)?;
+        let vault = crate::crypto::Vault::open(&layout.accounts)?;
+        let encrypted = vault.encrypt_json(self)?;
+        std::fs::write(layout.accounts.join("accounts.enc"), encrypted)?;
+        Ok(())
+    }
+
+    /// Borrow all stored accounts for display.
+    pub fn all(&self) -> &[Account] {
+        &self.accounts
+    }
+
     /// Add an account (replacing any with the same id) and select it.
     pub fn add(&mut self, account: Account) {
         let id = account.id().to_string();

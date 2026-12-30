@@ -1,7 +1,8 @@
 //! Small cross-cutting helpers.
 
 use crate::error::{Error, Result};
-use sha2::{Digest, Sha1, Sha256};
+use sha1::Sha1;
+use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
@@ -45,7 +46,8 @@ fn hex_encode(digest: &[u8]) -> String {
 /// Compare two hex digests case-insensitively. Empty/None expected means "skip check".
 pub fn digest_matches(expected: &Option<String>, actual: &str) -> bool {
     match expected {
-        None | Some(e) if e.is_empty() => true,
+        None => true,
+        Some(e) if e.is_empty() => true,
         Some(e) => e.eq_ignore_ascii_case(actual),
     }
 }
