@@ -12,6 +12,7 @@ use sd_launcher_core::optimizer::{self, HardwareInfo, OptimizationProfile};
 use sd_launcher_core::ram;
 use sd_launcher_core::state::AppState;
 use std::sync::mpsc::{self, Receiver};
+use std::io::BufRead;
 
 enum AuthMessage { Event(AuthEvent), Finished(Result<MicrosoftAccount, String>) }
 
@@ -92,6 +93,7 @@ struct SdLauncherApp {
     download_progress_rx: Option<Receiver<String>>,
     download_progress: String,
     download_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    console_rx: Option<Receiver<(bool, String)>>,
 }
 
 impl SdLauncherApp {
@@ -129,6 +131,7 @@ impl SdLauncherApp {
             download_progress_rx: None,
             download_progress: String::new(),
             download_cancel: None,
+            console_rx: None,
         }
     }
 
@@ -144,6 +147,16 @@ impl SdLauncherApp {
 
 impl eframe::App for SdLauncherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if let Some(rx) = &self.console_rx {
+            let messages: Vec<(bool, String)> = rx.try_iter().collect();
+            for (is_stderr, message) in messages {
+                self.state.console.push(
+                    if is_stderr { sd_launcher_core::console::LogLevel::Stderr }
+                    else { sd_launcher_core::console::LogLevel::Stdout },
+                    message
+                );
+            }
+        }
         let launch_result = self.launch_rx.as_ref().map(|rx| rx.try_recv());
         match launch_result {
             Some(Ok(Ok(message))) => { self.status = message; self.launch_rx = None; }
@@ -285,6 +298,8 @@ impl eframe::App for SdLauncherApp {
                             let (tx, rx) = mpsc::channel();
                             let (progress_tx, progress_rx) = mpsc::channel::<String>();
                             self.download_progress_rx = Some(progress_rx);
+                            let (console_tx, console_rx) = mpsc::channel::<(bool, String)>();
+                            self.console_rx = Some(console_rx);
                             self.download_progress = "Preparing Minecraft files...".into();
                             self.launch_rx = Some(rx);
                             self.status = "Preparing Minecraft: checking Java and downloading required files...".into();
@@ -341,14 +356,31 @@ impl eframe::App for SdLauncherApp {
                                             .arg(&plan.main_class)
                                             .args(&plan.game_args)
                                             .current_dir(&plan.working_directory)
-                                            .stdout(std::process::Stdio::null())
-                                            .stderr(std::process::Stdio::null());
+                                            .stdout(std::process::Stdio::piped())
+                                            .stderr(std::process::Stdio::piped());
                                         #[cfg(windows)]
                                         {
                                             use std::os::windows::process::CommandExt;
                                             command.creation_flags(0x08000000);
                                         }
-                                        command.spawn().map_err(|e| format!("Could not start Java: {e}"))?;
+                                        let mut child = command.spawn().map_err(|e| format!("Could not start Java: {e}"))?;
+                                        if let Some(stdout) = child.stdout.take() {
+                                            let log_tx = console_tx.clone();
+                                            std::thread::spawn(move || {
+                                                for line in std::io::BufReader::new(stdout).lines().flatten() {
+                                                    let _ = log_tx.send((false, line));
+                                                }
+                                            });
+                                        }
+                                        if let Some(stderr) = child.stderr.take() {
+                                            let log_tx = console_tx.clone();
+                                            std::thread::spawn(move || {
+                                                for line in std::io::BufReader::new(stderr).lines().flatten() {
+                                                    let _ = log_tx.send((true, line));
+                                                }
+                                            });
+                                        }
+                                        let _ = console_tx.send((false, format!("Minecraft {} process started.", plan.version_id)));
                                         Ok(format!("Minecraft {} started successfully.", plan.version_id))
                                     })
                                 })();
