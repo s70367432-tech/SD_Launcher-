@@ -16,6 +16,13 @@ use std::io::BufRead;
 
 enum AuthMessage { Event(AuthEvent), Finished(Result<MicrosoftAccount, String>) }
 
+struct DownloadFinished {
+    message: String,
+    profile_id: String,
+    minecraft_version: Option<String>,
+    loader: Option<(sd_launcher_core::profiles::ModLoader, String)>,
+}
+
 /// Exact 12-section sidebar navigation specified for SD LAUNCHER.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Page {
@@ -84,7 +91,7 @@ struct SdLauncherApp {
     modrinth_type: String,
     modrinth_rx: Option<Receiver<Result<Vec<sd_launcher_core::modrinth::SearchHit>, String>>>,
     modrinth_results: Vec<sd_launcher_core::modrinth::SearchHit>,
-    download_rx: Option<Receiver<Result<String, String>>>,
+    download_rx: Option<Receiver<Result<DownloadFinished, String>>>,
     versions_rx: Option<Receiver<Result<Vec<sd_launcher_core::minecraft::manifest::VersionRef>, String>>>,
     available_versions: Vec<sd_launcher_core::minecraft::manifest::VersionRef>,
     selected_version_id: String,
@@ -208,7 +215,22 @@ impl eframe::App for SdLauncherApp {
         }
         let download_result = self.download_rx.as_ref().map(|rx| rx.try_recv());
         match download_result {
-            Some(Ok(Ok(message))) => { self.status = message; self.download_rx = None; }
+            Some(Ok(Ok(done))) => {
+                if let Some(version) = done.minecraft_version {
+                    if let Ok(profile) = self.state.installations.get_mut(&done.profile_id) {
+                        profile.version_id = version;
+                    }
+                }
+                if let Some((loader, loader_version)) = done.loader {
+                    if let Ok(profile) = self.state.installations.get_mut(&done.profile_id) {
+                        profile.loader = loader;
+                        profile.loader_version = Some(loader_version);
+                    }
+                }
+                let _ = self.state.installations.save(&self.state.layout);
+                self.status = done.message;
+                self.download_rx = None;
+            }
             Some(Ok(Err(error))) => { self.status = format!("Download failed: {error}"); self.download_rx = None; }
             Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
                 self.status = "Download task stopped unexpectedly.".into();
@@ -857,7 +879,7 @@ impl eframe::App for SdLauncherApp {
                             });
                             ui.label(&hit.description);
                             ui.small(format!("Downloads: {}", hit.downloads));
-                            let installable = ["mod", "resourcepack", "shader"].contains(&hit.project_type.as_str());
+                            let installable = ["mod", "resourcepack", "shader", "modpack"].contains(&hit.project_type.as_str());
                             if ui.add_enabled(installable && self.download_rx.is_none(),
                                 egui::Button::new("Install latest file")).clicked() {
                                 if let Some(profile) = self.state.installations.selected().cloned() {
@@ -883,17 +905,6 @@ impl eframe::App for SdLauncherApp {
                                                 let file = version.files.iter().find(|f| f.primary)
                                                     .or_else(|| version.files.first())
                                                     .ok_or_else(|| "This project version has no downloadable file.".to_string())?;
-                                                let directory = match hit.project_type.as_str() {
-                                                    "mod" => profile.mods_dir(&layout),
-                                                    "resourcepack" => profile.resourcepacks_dir(&layout),
-                                                    "shader" => profile.shaderpacks_dir(&layout),
-                                                    _ => return Err("Modpacks are not yet installable from this screen.".into()),
-                                                };
-                                                std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
-                                                let destination = directory.join(&file.filename);
-                                                let task = sd_launcher_core::download::DownloadTask::new(
-                                                    file.url.clone(), destination, format!("Modrinth: {}", hit.title)
-                                                );
                                                 let progress_sender = progress_tx.clone();
                                                 let callback: sd_launcher_core::error::ProgressCallback =
                                                     std::sync::Arc::new(move |p| {
@@ -901,9 +912,56 @@ impl eframe::App for SdLauncherApp {
                                                         let speed = (p.bytes_per_sec / 1024.0).max(0.0);
                                                         let _ = progress_sender.send(format!("{} — {} — {:.0} KB/s", p.label, percent, speed));
                                                     });
-                                                sd_launcher_core::download::download_file(&task, Some(callback), Some(cancel_flag), true)
-                                                    .await.map_err(|e| e.to_string())?;
-                                                Ok(format!("Installed {} into {}.", hit.title, directory.display()))
+                                                let profile_id = profile.id.clone();
+                                                if hit.project_type == "modpack" {
+                                                    let pack_path = layout.cache.join(&file.filename);
+                                                    let task = sd_launcher_core::download::DownloadTask::new(
+                                                        file.url.clone(), &pack_path, format!("Modrinth modpack: {}", hit.title)
+                                                    ).with_sha1(file.hashes.sha1.clone());
+                                                    sd_launcher_core::download::download_file(
+                                                        &task, Some(callback.clone()), Some(cancel_flag.clone()), true
+                                                    ).await.map_err(|e| e.to_string())?;
+                                                    let pack = sd_launcher_core::modrinth_pack::install_mrpack(
+                                                        &pack_path, &profile.game_directory(&layout),
+                                                        Some(callback), Some(cancel_flag)
+                                                    ).await.map_err(|e| e.to_string())?;
+                                                    let minecraft_version = pack.dependencies.get("minecraft").cloned();
+                                                    let loader = if let Some(v) = pack.dependencies.get("fabric-loader") {
+                                                        Some((sd_launcher_core::profiles::ModLoader::Fabric, v.clone()))
+                                                    } else if let Some(v) = pack.dependencies.get("quilt-loader") {
+                                                        Some((sd_launcher_core::profiles::ModLoader::Quilt, v.clone()))
+                                                    } else if let Some(v) = pack.dependencies.get("forge") {
+                                                        Some((sd_launcher_core::profiles::ModLoader::Forge, v.clone()))
+                                                    } else if let Some(v) = pack.dependencies.get("neoforge") {
+                                                        Some((sd_launcher_core::profiles::ModLoader::NeoForge, v.clone()))
+                                                    } else { None };
+                                                    Ok(DownloadFinished {
+                                                        message: format!("Modpack '{}' installed. Its Minecraft and loader requirements were applied to the profile.", pack.name),
+                                                        profile_id,
+                                                        minecraft_version,
+                                                        loader,
+                                                    })
+                                                } else {
+                                                    let directory = match hit.project_type.as_str() {
+                                                        "mod" => profile.mods_dir(&layout),
+                                                        "resourcepack" => profile.resourcepacks_dir(&layout),
+                                                        "shader" => profile.shaderpacks_dir(&layout),
+                                                        _ => return Err("Unsupported Modrinth project type.".into()),
+                                                    };
+                                                    std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
+                                                    let destination = directory.join(&file.filename);
+                                                    let task = sd_launcher_core::download::DownloadTask::new(
+                                                        file.url.clone(), destination, format!("Modrinth: {}", hit.title)
+                                                    ).with_sha1(file.hashes.sha1.clone());
+                                                    sd_launcher_core::download::download_file(&task, Some(callback), Some(cancel_flag), true)
+                                                        .await.map_err(|e| e.to_string())?;
+                                                    Ok(DownloadFinished {
+                                                        message: format!("Installed {} into {}.", hit.title, directory.display()),
+                                                        profile_id,
+                                                        minecraft_version: None,
+                                                        loader: None,
+                                                    })
+                                                }
                                             })
                                         })();
                                         let _ = tx.send(result);
