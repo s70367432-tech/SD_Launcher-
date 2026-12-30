@@ -1,0 +1,47 @@
+[package]
+name = "sd_launcher_core"
+version = "1.0.0"
+edition = "2021"
+description = "Core logic library for SD Launcher - a professional Minecraft Java Edition launcher for Windows"
+license = "MIT"
+repository = "https://github.com/sdgaming/sd-launcher"
+readme = "../README.md"
+
+[lib]
+name = "sd_launcher_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sd-cli"
+path = "src/bin/sdcli.rs"
+doc = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream", "multipart"] }
+thiserror = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+regex = "1"
+percent-encoding = "2"
+url = "2"
+directories = "5"
+sysinfo = "0.30"
+zip = "2"
+aes-gcm = "0.10"
+sha2 = "0.10"
+rand = "0.8"
+base64 = "0.22"
+futures-util = "0.3"
+tokio-util = { version = "0.7", features = ["io"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = "3"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full", "macros", "rt-multi-thread"] }

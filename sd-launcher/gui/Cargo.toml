@@ -1,0 +1,16 @@
+[package]
+name = "sd_launcher_gui"
+version = "0.1.0"
+edition = "2021"
+description = "SD LAUNCHER — Native Rust desktop UI (egui/eframe) for Windows 10/11 64-bit"
+
+[[bin]]
+name = "SDLauncher"
+path = "src/main.rs"
+
+[dependencies]
+sd_launcher_core = { path = "../core" }
+eframe = "0.29"
+egui = "0.29"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+chrono = "0.4"

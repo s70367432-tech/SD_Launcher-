@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = ["core", "gui"]
+
+# NOTE: To build in a headless environment (no display / no OpenGL dev libs),
+# build only the core library and run its tests:
+#     cargo test  -p sd_launcher_core
+#     cargo run   -p sd_launcher_core --bin sd-cli -- help
+#
+# To build the full native desktop GUI (requires a display-capable machine
+# with OpenGL: Windows 10/11, or Linux with libgl + X11, or macOS):
+#     cargo build --release -p sd-launcher-gui
+# or from the gui folder:
+#     cd gui && cargo build --release
