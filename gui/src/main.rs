@@ -488,9 +488,31 @@ impl eframe::App for SdLauncherApp {
                                 let _ = self.state.installations.save(&self.state.layout);
                             }
                             ui.label(format!("Minecraft: {version}"));
+                            if ui.small_button("Delete").clicked() {
+                                let _ = self.state.installations.remove(&id);
+                                let _ = self.state.installations.save(&self.state.layout);
+                                self.status = format!("Profile '{}' deleted.", name);
+                            }
                         });
                         ui.label(format!("Allocated RAM: {ram_mb} MB"));
+                        ui.label(format!("Loader: {}", loader));
                         if selected {
+                            let mut chosen_loader = loader;
+                            egui::ComboBox::from_id_source("profile_loader")
+                                .selected_text(chosen_loader.to_string())
+                                .show_ui(ui, |ui| {
+                                    for item in sd_launcher_core::profiles::ModLoader::all() {
+                                        ui.selectable_value(&mut chosen_loader, *item, item.to_string());
+                                    }
+                                });
+                            if chosen_loader != loader {
+                                if let Ok(profile) = self.state.installations.get_mut(&id) {
+                                    profile.loader = chosen_loader;
+                                    profile.loader_version = None;
+                                }
+                                let _ = self.state.installations.save(&self.state.layout);
+                                self.status = format!("Loader changed to {}. Loader setup is not installed yet.", chosen_loader);
+                            }
                             let mut value = ram_mb as i32;
                             let safe_max = self.mem.max_safe_mb.min(4096).max(512) as i32;
                             if ui.add(egui::Slider::new(&mut value, 512..=safe_max).text("RAM (MB)")).changed() {
