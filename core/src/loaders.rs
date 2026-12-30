@@ -121,6 +121,88 @@ pub async fn install_quilt_client(
     Ok(format!("quilt-loader-{loader}-{mc_version}"))
 }
 
+
+/// Install Forge using its official installer and return the generated profile ID.
+pub async fn install_forge_client(
+    mc_version: &str,
+    requested_loader: Option<&str>,
+    java: &Path,
+    layout: &Layout,
+) -> Result<String> {
+    let forge_version = if let Some(version) = requested_loader {
+        version.to_string()
+    } else {
+        let value: serde_json::Value = reqwest::Client::new()
+            .get("https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json")
+            .send().await?.error_for_status()?.json().await?;
+        let promos = value.get("promos").and_then(|v| v.as_object())
+            .ok_or_else(|| Error::other("Forge version metadata is unavailable"))?;
+        promos.get(&format!("{mc_version}-recommended"))
+            .or_else(|| promos.get(&format!("{mc_version}-latest")))
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| Error::other(format!("Forge has no published build for Minecraft {mc_version}")))?
+    };
+    let name = format!("{mc_version}-{forge_version}");
+    let url = format!("https://maven.minecraftforge.net/net/minecraftforge/forge/{name}/forge-{name}-installer.jar");
+    install_java_installer(&url, &format!("forge-{name}-installer.jar"), java, layout, &["--installClient", layout.minecraft.to_string_lossy().as_ref()]).await?;
+    Ok(format!("{mc_version}-forge-{forge_version}"))
+}
+
+/// Install NeoForge using its official Maven installer and return the generated profile ID.
+/// If no loader version is specified, the newest stable build matching the
+/// Minecraft minor/patch line is selected from official Maven metadata.
+pub async fn install_neoforge_client(
+    mc_version: &str,
+    requested_loader: Option<&str>,
+    java: &Path,
+    layout: &Layout,
+) -> Result<String> {
+    let loader_version = if let Some(version) = requested_loader {
+        version.to_string()
+    } else {
+        let parts: Vec<&str> = mc_version.split('.').collect();
+        if parts.len() < 3 || parts[0] != "1" {
+            return Err(Error::other(format!("Cannot automatically select NeoForge for Minecraft {mc_version}")));
+        }
+        let prefix = if mc_version == "1.20.1" { "47.1.".to_string() }
+            else { format!("{}.{}.", parts[1], parts[2]) };
+        let xml = reqwest::Client::new()
+            .get("https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml")
+            .send().await?.error_for_status()?.text().await?;
+        xml.split("<version>").skip(1)
+            .filter_map(|v| v.split("</version>").next())
+            .filter(|v| v.starts_with(&prefix) && !v.contains("beta") && !v.contains("alpha"))
+            .last()
+            .map(str::to_string)
+            .ok_or_else(|| Error::other(format!("No stable NeoForge build found for Minecraft {mc_version}")))?
+    };
+    let installer_name = format!("neoforge-{loader_version}-installer.jar");
+    let url = format!("https://maven.neoforged.net/releases/net/neoforged/neoforge/{loader_version}/{installer_name}");
+    install_java_installer(&url, &installer_name, java, layout, &["--installClient", layout.minecraft.to_string_lossy().as_ref()]).await?;
+    Ok(format!("{mc_version}-neoforge-{loader_version}"))
+}
+
+async fn install_java_installer(
+    url: &str,
+    file_name: &str,
+    java: &Path,
+    layout: &Layout,
+    args: &[&str],
+) -> Result<()> {
+    std::fs::create_dir_all(&layout.cache)?;
+    let installer_path = layout.cache.join(file_name);
+    if !installer_path.exists() {
+        let task = DownloadTask::new(url, installer_path.clone(), format!("Download {file_name}"));
+        download_file(&task, None, None, true).await?;
+    }
+    let output = Command::new(java).arg("-jar").arg(&installer_path).args(args).output()?;
+    if !output.status.success() {
+        return Err(Error::other(format!("Mod loader installer failed: {}", String::from_utf8_lossy(&output.stderr))));
+    }
+    Ok(())
+}
+
 /// Short human-readable description of a mod loader.
 pub fn loader_description(loader: ModLoader) -> &'static str {
     match loader {
