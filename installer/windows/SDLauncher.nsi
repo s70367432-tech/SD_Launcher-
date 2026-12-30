@@ -7,7 +7,7 @@
 !define APP_EXE "SDLauncher.exe"
 
 Name "${APP_NAME} ${APP_VERSION}"
-OutFile "${__FILEDIR__}\SDLauncher-Setup.exe"
+OutFile "..\..\SDLauncher-Setup.exe"
 InstallDir "$PROGRAMFILES64\SD LAUNCHER"
 RequestExecutionLevel admin
 
@@ -18,7 +18,7 @@ UninstPage instfiles
 
 Section "Install"
   SetOutPath "$INSTDIR"
-  File "${__FILEDIR__}\..\..\target\release\${APP_EXE}"
+  File "..\..\target\release\${APP_EXE}"
   CreateDirectory "$SMPROGRAMS\${APP_NAME}"
   CreateShortCut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
   CreateShortCut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
