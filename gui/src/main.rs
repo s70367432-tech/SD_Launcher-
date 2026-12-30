@@ -94,6 +94,8 @@ struct SdLauncherApp {
     download_progress: String,
     download_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     console_rx: Option<Receiver<(bool, String)>>,
+    skin_rx: Option<Receiver<Result<String, String>>>,
+    skin_model: String,
 }
 
 impl SdLauncherApp {
@@ -132,6 +134,8 @@ impl SdLauncherApp {
             download_progress: String::new(),
             download_cancel: None,
             console_rx: None,
+            skin_rx: None,
+            skin_model: "classic".into(),
         }
     }
 
@@ -147,6 +151,18 @@ impl SdLauncherApp {
 
 impl eframe::App for SdLauncherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let skin_result = self.skin_rx.as_ref().map(|rx| rx.try_recv());
+        match skin_result {
+            Some(Ok(result)) => {
+                self.status = match result { Ok(message) => message, Err(error) => format!("Skin upload failed: {error}") };
+                self.skin_rx = None;
+            }
+            Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+                self.status = "Skin upload task stopped unexpectedly.".into();
+                self.skin_rx = None;
+            }
+            _ => {}
+        }
         if let Some(rx) = &self.console_rx {
             let messages: Vec<(bool, String)> = rx.try_iter().collect();
             for (is_stderr, message) in messages {
@@ -645,11 +661,16 @@ impl eframe::App for SdLauncherApp {
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut self.skin_name).hint_text("Skin name").desired_width(160.0));
                     ui.add(egui::TextEdit::singleline(&mut self.import_path).hint_text("Full path to skin PNG").desired_width(360.0));
+                    egui::ComboBox::from_id_source("skin_model").selected_text(&self.skin_model).show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.skin_model, "classic".into(), "Classic");
+                        ui.selectable_value(&mut self.skin_model, "slim".into(), "Slim");
+                    });
                     if ui.button("Import PNG").clicked() {
                         let name = if self.skin_name.trim().is_empty() { "My Skin" } else { self.skin_name.trim() };
                         let source = std::path::PathBuf::from(self.import_path.trim());
-                        match sd_launcher_core::skins::import_skin(&source, &self.state.layout.skins, name,
-                            sd_launcher_core::skins::SkinModel::Classic) {
+                        let model = if self.skin_model == "slim" { sd_launcher_core::skins::SkinModel::Slim }
+                            else { sd_launcher_core::skins::SkinModel::Classic };
+                        match sd_launcher_core::skins::import_skin(&source, &self.state.layout.skins, name, model) {
                             Ok(skin) => {
                                 self.status = format!("Skin '{}' imported.", skin.name);
                                 self.skin_name.clear();
@@ -659,6 +680,31 @@ impl eframe::App for SdLauncherApp {
                         }
                     }
                 });
+                if ui.add_enabled(self.skin_rx.is_none(), egui::Button::new("Upload this PNG to selected Microsoft account")).clicked() {
+                    let source = std::path::PathBuf::from(self.import_path.trim());
+                    let account = self.state.accounts.selected().cloned();
+                    match (account, std::fs::read(&source)) {
+                        (Some(Account::Microsoft(account)), Ok(bytes)) => {
+                            let variant = self.skin_model.clone();
+                            let (tx, rx) = mpsc::channel();
+                            self.skin_rx = Some(rx);
+                            self.status = "Uploading skin to Minecraft account...".into();
+                            std::thread::spawn(move || {
+                                let result = (|| -> Result<String, String> {
+                                    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all()
+                                        .build().map_err(|e| e.to_string())?;
+                                    runtime.block_on(sd_launcher_core::accounts::microsoft::change_skin(&account, bytes, &variant))
+                                        .map_err(|e| e.to_string())?;
+                                    Ok("Minecraft skin uploaded successfully.".into())
+                                })();
+                                let _ = tx.send(result);
+                            });
+                        }
+                        (Some(Account::Offline(_)), _) => self.status = "Skin upload requires a Microsoft account.".into(),
+                        (None, _) => self.status = "Select a Microsoft account first.".into(),
+                        (_, Err(e)) => self.status = format!("Could not read PNG file: {e}"),
+                    }
+                }
                 ui.separator();
                 ui.label("Saved skins:");
                 if let Ok(entries) = std::fs::read_dir(&self.state.layout.skins) {
