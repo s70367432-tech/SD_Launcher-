@@ -346,7 +346,7 @@ impl eframe::App for SdLauncherApp {
                             let runtime = tokio::runtime::Builder::new_multi_thread()
                                 .enable_all().build().map_err(|e| e.to_string())?;
                             let event_tx = tx.clone();
-                            let listener = move |event| { let _ = event_tx.send(AuthMessage::Event(event)); };
+                            let listener = move |event: AuthEvent| { let _ = event_tx.send(AuthMessage::Event(event)); };
                             runtime.block_on(sd_launcher_core::accounts::microsoft::authenticate(
                                 sd_launcher_core::accounts::microsoft::DEFAULT_CLIENT_ID,
                                 sd_launcher_core::accounts::microsoft::SCOPE,
