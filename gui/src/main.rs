@@ -88,6 +88,7 @@ struct SdLauncherApp {
     available_versions: Vec<sd_launcher_core::minecraft::manifest::VersionRef>,
     selected_version_id: String,
     import_path: String,
+    skin_name: String,
 }
 
 impl SdLauncherApp {
@@ -121,6 +122,7 @@ impl SdLauncherApp {
             available_versions: Vec::new(),
             selected_version_id: String::new(),
             import_path: String::new(),
+            skin_name: String::new(),
         }
     }
 
@@ -404,9 +406,9 @@ impl eframe::App for SdLauncherApp {
             Page::Installations => {
                 ui.heading("Installations / Profiles");
                 ui.label("Choose a profile and adjust its Java heap allocation.");
-                let profiles: Vec<(String, String, String, u32)> = self.state.installations.installations.iter()
-                    .map(|p| (p.id.clone(), p.name.clone(), p.version_id.clone(), p.ram_mb)).collect();
-                for (id, name, version, ram_mb) in profiles {
+                let profiles: Vec<(String, String, String, u32, sd_launcher_core::profiles::ModLoader)> = self.state.installations.installations.iter()
+                    .map(|p| (p.id.clone(), p.name.clone(), p.version_id.clone(), p.ram_mb, p.loader)).collect();
+                for (id, name, version, ram_mb, loader) in profiles {
                     let selected = self.state.installations.selected.as_deref() == Some(id.as_str());
                     ui.group(|ui| {
                         ui.horizontal(|ui| {
@@ -497,6 +499,13 @@ impl eframe::App for SdLauncherApp {
                     }
                 });
                 ui.separator();
+                if ui.button("Export console log").clicked() {
+                    let path = self.state.layout.logs.join("sd-launcher-console.txt");
+                    match std::fs::write(&path, self.state.console.export_text()) {
+                        Ok(()) => self.status = format!("Console exported to {}", path.display()),
+                        Err(e) => self.status = format!("Console export failed: {e}"),
+                    }
+                }
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     for entry in self.state.console.entries() {
                         if !self.console_filter.is_empty()
@@ -525,6 +534,59 @@ impl eframe::App for SdLauncherApp {
                 ui.label(format!("Render distance: {}", self.recommendation.render_distance));
                 ui.label(format!("Simulation distance: {}", self.recommendation.simulation_distance));
                 ui.label(format!("Graphics: {}", self.recommendation.graphics));
+                ui.separator();
+                ui.label(format!("CPU: {} ({} cores / {} threads)", self.hardware.cpu_name, self.hardware.cpu_cores, self.hardware.cpu_threads));
+                ui.label(format!("GPU: {}", self.hardware.gpu_name));
+                ui.label(format!("RAM: {} MB total, {} MB available", self.hardware.total_ram_mb, self.hardware.available_ram_mb));
+                ui.label(format!("OS: {} {}", self.hardware.os_name, self.hardware.os_version));
+                ui.separator();
+                ui.label("Optimization notes:");
+                for note in &self.recommendation.performance_notes { ui.label(format!("• {note}")); }
+                if ui.button("Apply recommended RAM to selected profile").clicked() {
+                    if let Some(id) = self.state.installations.selected.clone() {
+                        if let Ok(profile) = self.state.installations.get_mut(&id) {
+                            profile.ram_mb = self.recommendation.ram_mb.min(u32::MAX as u64) as u32;
+                            let _ = self.state.installations.save(&self.state.layout);
+                            self.status = format!("Recommended RAM {} MB applied.", profile.ram_mb);
+                        }
+                    } else { self.status = "Select an installation profile first.".into(); }
+                }
+            }
+            Page::Skins => {
+                ui.heading("Skin Manager");
+                ui.label("Import PNG skins for your collection. Applying a skin to a Microsoft account requires the official account skin service.");
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut self.skin_name).hint_text("Skin name").desired_width(160.0));
+                    ui.add(egui::TextEdit::singleline(&mut self.import_path).hint_text("Full path to skin PNG").desired_width(360.0));
+                    if ui.button("Import PNG").clicked() {
+                        let name = if self.skin_name.trim().is_empty() { "My Skin" } else { self.skin_name.trim() };
+                        let source = std::path::PathBuf::from(self.import_path.trim());
+                        match sd_launcher_core::skins::import_skin(&source, &self.state.layout.skins, name,
+                            sd_launcher_core::skins::SkinModel::Classic) {
+                            Ok(skin) => {
+                                self.status = format!("Skin '{}' imported.", skin.name);
+                                self.skin_name.clear();
+                                self.import_path.clear();
+                            }
+                            Err(e) => self.status = format!("Skin import failed: {e}"),
+                        }
+                    }
+                });
+                ui.separator();
+                ui.label("Saved skins:");
+                if let Ok(entries) = std::fs::read_dir(&self.state.layout.skins) {
+                    for entry in entries.flatten() {
+                        if entry.path().extension().and_then(|x| x.to_str()) == Some("png") {
+                            ui.horizontal(|ui| {
+                                ui.label(entry.file_name().to_string_lossy().to_string());
+                                if ui.button("Open folder").clicked() {
+                                    #[cfg(windows)]
+                                    { let _ = std::process::Command::new("explorer").arg(&self.state.layout.skins).spawn(); }
+                                }
+                            });
+                        }
+                    }
+                }
             }
             Page::Modrinth => {
                 ui.heading("Modrinth Project Browser");
