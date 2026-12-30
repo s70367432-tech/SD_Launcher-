@@ -509,7 +509,7 @@ impl eframe::App for SdLauncherApp {
                     if ui.button("Create profile").clicked() {
                         let name = if self.profile_name.trim().is_empty() { "New Installation" } else { self.profile_name.trim() };
                         let profile = sd_launcher_core::profiles::Installation {
-                            id: uuid::Uuid::new_v4().to_string(),
+                            id: String::new(),
                             name: name.to_string(),
                             version_id: "latest-release".into(),
                             loader: sd_launcher_core::profiles::ModLoader::Vanilla,
