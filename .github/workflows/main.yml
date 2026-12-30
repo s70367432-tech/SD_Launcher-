@@ -31,6 +31,21 @@ jobs:
       - name: Upload Windows EXE
         uses: actions/upload-artifact@v4
         with:
-          name: SDLauncher-Windows
+          name: SDLauncher-Windows-Portable
           path: target/release/SDLauncher.exe
+          if-no-files-found: error
+
+      - name: Install NSIS
+        shell: powershell
+        run: choco install nsis -y --no-progress
+
+      - name: Build Windows Installer
+        shell: powershell
+        run: '& "$env:ProgramFiles(x86)\\NSIS\\makensis.exe" installer\\windows\\SDLauncher.nsi'
+
+      - name: Upload Windows Installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: SDLauncher-Windows-Setup
+          path: installer/windows/SDLauncher-Setup.exe
           if-no-files-found: error
