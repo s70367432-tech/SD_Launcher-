@@ -576,12 +576,12 @@ impl eframe::App for SdLauncherApp {
                 }
                 if ui.button("Apply recommended RAM to selected profile").clicked() {
                     if let Some(id) = self.state.installations.selected.clone() {
+                        let applied = self.recommendation.ram_mb.min(u32::MAX as u64) as u32;
                         if let Ok(profile) = self.state.installations.get_mut(&id) {
-                            let applied = self.recommendation.ram_mb.min(u32::MAX as u64) as u32;
                             profile.ram_mb = applied;
-                            let _ = self.state.installations.save(&self.state.layout);
-                            self.status = format!("Recommended RAM {} MB applied.", applied);
                         }
+                        let _ = self.state.installations.save(&self.state.layout);
+                        self.status = format!("Recommended RAM {} MB applied.", applied);
                     } else { self.status = "Select an installation profile first.".into(); }
                 }
             }
