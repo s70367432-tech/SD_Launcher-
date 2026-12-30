@@ -331,8 +331,6 @@ impl eframe::App for SdLauncherApp {
                     if let (Some(profile), Some(account)) = (profile, account) {
                         if let Err(error) = ram::validate_ram(profile.ram_mb as u64, &self.mem) {
                             self.status = format!("Unsafe RAM setting: {error}");
-                        } else if matches!(profile.loader, sd_launcher_core::profiles::ModLoader::Forge | sd_launcher_core::profiles::ModLoader::NeoForge) {
-                            self.status = "Forge and NeoForge installer integration is still being added. Choose Vanilla, Fabric or Quilt for now.".into();
                         } else {
                             let layout = self.state.layout.clone();
                             let (tx, rx) = mpsc::channel();
@@ -391,7 +389,30 @@ impl eframe::App for SdLauncherApp {
                                                 sd_launcher_core::minecraft::manifest::merge_inherits(&mut child, &base_version);
                                                 child
                                             }
-                                            _ => return Err("This mod loader is not supported yet.".into()),
+                                            sd_launcher_core::profiles::ModLoader::Forge => {
+                                                let loader_id = sd_launcher_core::loaders::install_forge_client(
+                                                    &wanted, profile.loader_version.as_deref(), &java.executable, &layout
+                                                ).await.map_err(|e| e.to_string())?;
+                                                let json_path = layout.versions.join(&loader_id).join(format!("{loader_id}.json"));
+                                                let json = std::fs::read_to_string(&json_path)
+                                                    .map_err(|e| format!("Forge profile JSON was not created: {e}"))?;
+                                                let mut child = sd_launcher_core::minecraft::manifest::parse_version_json(&json)
+                                                    .map_err(|e| e.to_string())?;
+                                                sd_launcher_core::minecraft::manifest::merge_inherits(&mut child, &base_version);
+                                                child
+                                            }
+                                            sd_launcher_core::profiles::ModLoader::NeoForge => {
+                                                let loader_id = sd_launcher_core::loaders::install_neoforge_client(
+                                                    &wanted, profile.loader_version.as_deref(), &java.executable, &layout
+                                                ).await.map_err(|e| e.to_string())?;
+                                                let json_path = layout.versions.join(&loader_id).join(format!("{loader_id}.json"));
+                                                let json = std::fs::read_to_string(&json_path)
+                                                    .map_err(|e| format!("NeoForge profile JSON was not created: {e}"))?;
+                                                let mut child = sd_launcher_core::minecraft::manifest::parse_version_json(&json)
+                                                    .map_err(|e| e.to_string())?;
+                                                sd_launcher_core::minecraft::manifest::merge_inherits(&mut child, &base_version);
+                                                child
+                                            }
                                         };
                                         let progress_sender = progress_tx.clone();
                                         let callback: sd_launcher_core::error::ProgressCallback =
