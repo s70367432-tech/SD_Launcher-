@@ -276,11 +276,16 @@ impl eframe::App for SdLauncherApp {
                     let profile = self.state.installations.selected().cloned();
                     let account = self.state.accounts.selected().cloned();
                     if let (Some(profile), Some(account)) = (profile, account) {
-                        if profile.loader != sd_launcher_core::profiles::ModLoader::Vanilla {
-                            self.status = "This profile uses a mod loader. Vanilla launch is enabled first; loader installation is coming next.".into();
+                        if let Err(error) = ram::validate_ram(profile.ram_mb as u64, &self.mem) {
+                            self.status = format!("Unsafe RAM setting: {error}");
+                        } else if profile.loader != sd_launcher_core::profiles::ModLoader::Vanilla {
+                            self.status = "This profile uses a mod loader. Loader installation is not yet available; choose Vanilla for now.".into();
                         } else {
                             let layout = self.state.layout.clone();
                             let (tx, rx) = mpsc::channel();
+                            let (progress_tx, progress_rx) = mpsc::channel::<String>();
+                            self.download_progress_rx = Some(progress_rx);
+                            self.download_progress = "Preparing Minecraft files...".into();
                             self.launch_rx = Some(rx);
                             self.status = "Preparing Minecraft: checking Java and downloading required files...".into();
                             std::thread::spawn(move || {
@@ -430,7 +435,8 @@ impl eframe::App for SdLauncherApp {
                         ui.label(format!("Allocated RAM: {ram_mb} MB"));
                         if selected {
                             let mut value = ram_mb as i32;
-                            if ui.add(egui::Slider::new(&mut value, 512..=4096).text("RAM (MB)")).changed() {
+                            let safe_max = self.mem.max_safe_mb.min(4096).max(512) as i32;
+                            if ui.add(egui::Slider::new(&mut value, 512..=safe_max).text("RAM (MB)")).changed() {
                                 if let Ok(profile) = self.state.installations.get_mut(&id) {
                                     profile.ram_mb = value as u32;
                                     let _ = self.state.installations.save(&self.state.layout);
@@ -814,7 +820,7 @@ impl eframe::App for SdLauncherApp {
             Page::Downloads => {
                 ui.heading("Downloads");
                 ui.label("Background Modrinth downloads:");
-                if self.download_rx.is_some() {
+                if self.download_rx.is_some() || self.launch_rx.is_some() {
                     ui.label(&self.download_progress);
                     ui.spinner();
                     if ui.button("Cancel active download").clicked() {
