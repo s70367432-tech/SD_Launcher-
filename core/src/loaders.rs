@@ -145,7 +145,9 @@ pub async fn install_forge_client(
     };
     let name = format!("{mc_version}-{forge_version}");
     let url = format!("https://maven.minecraftforge.net/net/minecraftforge/forge/{name}/forge-{name}-installer.jar");
-    install_java_installer(&url, &format!("forge-{name}-installer.jar"), java, layout, &["--installClient", layout.minecraft.to_string_lossy().as_ref()]).await?;
+    let game_dir = layout.minecraft.to_string_lossy().into_owned();
+    let args = ["--installClient", game_dir.as_str()];
+    install_java_installer(&url, &format!("forge-{name}-installer.jar"), java, layout, &args).await?;
     Ok(format!("{mc_version}-forge-{forge_version}"))
 }
 
@@ -179,7 +181,9 @@ pub async fn install_neoforge_client(
     };
     let installer_name = format!("neoforge-{loader_version}-installer.jar");
     let url = format!("https://maven.neoforged.net/releases/net/neoforged/neoforge/{loader_version}/{installer_name}");
-    install_java_installer(&url, &installer_name, java, layout, &["--installClient", layout.minecraft.to_string_lossy().as_ref()]).await?;
+    let game_dir = layout.minecraft.to_string_lossy().into_owned();
+    let args = ["--installClient", game_dir.as_str()];
+    install_java_installer(&url, &installer_name, java, layout, &args).await?;
     Ok(format!("{mc_version}-neoforge-{loader_version}"))
 }
 
