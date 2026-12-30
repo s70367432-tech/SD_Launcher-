@@ -309,8 +309,8 @@ impl eframe::App for SdLauncherApp {
                     if let (Some(profile), Some(account)) = (profile, account) {
                         if let Err(error) = ram::validate_ram(profile.ram_mb as u64, &self.mem) {
                             self.status = format!("Unsafe RAM setting: {error}");
-                        } else if profile.loader != sd_launcher_core::profiles::ModLoader::Vanilla {
-                            self.status = "This profile uses a mod loader. Loader installation is not yet available; choose Vanilla for now.".into();
+                        } else if matches!(profile.loader, sd_launcher_core::profiles::ModLoader::Forge | sd_launcher_core::profiles::ModLoader::NeoForge) {
+                            self.status = "Forge and NeoForge installer integration is still being added. Choose Vanilla, Fabric or Quilt for now.".into();
                         } else {
                             let layout = self.state.layout.clone();
                             let (tx, rx) = mpsc::channel();
@@ -338,11 +338,39 @@ impl eframe::App for SdLauncherApp {
                                         let version_ref = manifest.versions.iter()
                                             .find(|v| v.id == wanted)
                                             .ok_or_else(|| format!("Minecraft version '{wanted}' was not found in Mojang's manifest"))?;
-                                        let version = sd_launcher_core::minecraft::manifest::fetch_version_json(&version_ref.url)
+                                        let base_version = sd_launcher_core::minecraft::manifest::fetch_version_json(&version_ref.url)
                                             .await.map_err(|e| e.to_string())?;
                                         let runtimes = sd_launcher_core::java::detect_java_runtimes();
-                                        let java = sd_launcher_core::java::select_best_runtime(&runtimes, version.required_java_major())
-                                            .ok_or_else(|| format!("Java {} or newer was not found. Install a compatible 64-bit Java runtime and try again.", version.required_java_major()))?;
+                                        let java = sd_launcher_core::java::select_best_runtime(&runtimes, base_version.required_java_major())
+                                            .ok_or_else(|| format!("Java {} or newer was not found. Install a compatible 64-bit Java runtime and try again.", base_version.required_java_major()))?;
+                                        let version = match profile.loader {
+                                            sd_launcher_core::profiles::ModLoader::Vanilla => base_version.clone(),
+                                            sd_launcher_core::profiles::ModLoader::Fabric => {
+                                                let loader_id = sd_launcher_core::loaders::install_fabric_client(
+                                                    &wanted, profile.loader_version.as_deref(), &java.executable, &layout
+                                                ).await.map_err(|e| e.to_string())?;
+                                                let json_path = layout.versions.join(&loader_id).join(format!("{loader_id}.json"));
+                                                let json = std::fs::read_to_string(&json_path)
+                                                    .map_err(|e| format!("Fabric profile JSON was not created: {e}"))?;
+                                                let mut child = sd_launcher_core::minecraft::manifest::parse_version_json(&json)
+                                                    .map_err(|e| e.to_string())?;
+                                                sd_launcher_core::minecraft::manifest::merge_inherits(&mut child, &base_version);
+                                                child
+                                            }
+                                            sd_launcher_core::profiles::ModLoader::Quilt => {
+                                                let loader_id = sd_launcher_core::loaders::install_quilt_client(
+                                                    &wanted, profile.loader_version.as_deref(), &java.executable, &layout
+                                                ).await.map_err(|e| e.to_string())?;
+                                                let json_path = layout.versions.join(&loader_id).join(format!("{loader_id}.json"));
+                                                let json = std::fs::read_to_string(&json_path)
+                                                    .map_err(|e| format!("Quilt profile JSON was not created: {e}"))?;
+                                                let mut child = sd_launcher_core::minecraft::manifest::parse_version_json(&json)
+                                                    .map_err(|e| e.to_string())?;
+                                                sd_launcher_core::minecraft::manifest::merge_inherits(&mut child, &base_version);
+                                                child
+                                            }
+                                            _ => return Err("This mod loader is not supported yet.".into()),
+                                        };
                                         let progress_sender = progress_tx.clone();
                                         let callback: sd_launcher_core::error::ProgressCallback =
                                             std::sync::Arc::new(move |p| {
