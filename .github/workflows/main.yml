@@ -47,5 +47,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: SDLauncher-Windows-Setup
-          path: installer/windows/SDLauncher-Setup.exe
+          path: SDLauncher-Setup.exe
           if-no-files-found: error
