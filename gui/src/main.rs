@@ -89,6 +89,8 @@ struct SdLauncherApp {
     selected_version_id: String,
     import_path: String,
     skin_name: String,
+    download_progress_rx: Option<Receiver<String>>,
+    download_progress: String,
 }
 
 impl SdLauncherApp {
@@ -123,6 +125,8 @@ impl SdLauncherApp {
             selected_version_id: String::new(),
             import_path: String::new(),
             skin_name: String::new(),
+            download_progress_rx: None,
+            download_progress: String::new(),
         }
     }
 
@@ -165,6 +169,9 @@ impl eframe::App for SdLauncherApp {
                 self.versions_rx = None;
             }
             _ => {}
+        }
+        if let Some(rx) = &self.download_progress_rx {
+            for message in rx.try_iter() { self.download_progress = message; }
         }
         let download_result = self.download_rx.as_ref().map(|rx| rx.try_recv());
         match download_result {
@@ -681,6 +688,9 @@ impl eframe::App for SdLauncherApp {
                                     let layout = self.state.layout.clone();
                                     let (tx, rx) = mpsc::channel();
                                     self.download_rx = Some(rx);
+                                    let (progress_tx, progress_rx) = mpsc::channel::<String>();
+                                    self.download_progress_rx = Some(progress_rx);
+                                    self.download_progress = "Queued".into();
                                     self.status = format!("Preparing download: {}...", hit.title);
                                     std::thread::spawn(move || {
                                         let result = (|| -> Result<String, String> {
@@ -706,7 +716,14 @@ impl eframe::App for SdLauncherApp {
                                                 let task = sd_launcher_core::download::DownloadTask::new(
                                                     file.url.clone(), destination, format!("Modrinth: {}", hit.title)
                                                 );
-                                                sd_launcher_core::download::download_file(&task, None, None, true)
+                                                let progress_sender = progress_tx.clone();
+                                                let callback: sd_launcher_core::error::ProgressCallback =
+                                                    std::sync::Arc::new(move |p| {
+                                                        let percent = p.percent().map(|v| format!("{v}%")).unwrap_or_else(|| "…".into());
+                                                        let speed = (p.bytes_per_sec / 1024.0).max(0.0);
+                                                        let _ = progress_sender.send(format!("{} — {} — {:.0} KB/s", p.label, percent, speed));
+                                                    });
+                                                sd_launcher_core::download::download_file(&task, Some(callback), None, true)
                                                     .await.map_err(|e| e.to_string())?;
                                                 Ok(format!("Installed {} into {}.", hit.title, directory.display()))
                                             })
@@ -792,7 +809,17 @@ impl eframe::App for SdLauncherApp {
             }
             Page::Downloads => {
                 ui.heading("Downloads");
-                ui.label("Minecraft installation runs in the background. Download queue and progress details are being added.");
+                ui.label("Background Modrinth downloads:");
+                if self.download_rx.is_some() {
+                    ui.label(&self.download_progress);
+                    ui.spinner();
+                } else if !self.download_progress.is_empty() {
+                    ui.label(&self.download_progress);
+                    ui.label("Latest download task finished or stopped.");
+                } else {
+                    ui.label("No active downloads.");
+                }
+                ui.label("Minecraft version files are downloaded automatically when launching a profile.");
             }
             other => {
                 ui.heading(other.label());
