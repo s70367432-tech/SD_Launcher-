@@ -84,6 +84,9 @@ struct SdLauncherApp {
     modrinth_rx: Option<Receiver<Result<Vec<sd_launcher_core::modrinth::SearchHit>, String>>>,
     modrinth_results: Vec<sd_launcher_core::modrinth::SearchHit>,
     download_rx: Option<Receiver<Result<String, String>>>,
+    versions_rx: Option<Receiver<Result<Vec<sd_launcher_core::minecraft::manifest::VersionRef>, String>>>,
+    available_versions: Vec<sd_launcher_core::minecraft::manifest::VersionRef>,
+    selected_version_id: String,
 }
 
 impl SdLauncherApp {
@@ -113,6 +116,9 @@ impl SdLauncherApp {
             modrinth_rx: None,
             modrinth_results: Vec::new(),
             download_rx: None,
+            versions_rx: None,
+            available_versions: Vec::new(),
+            selected_version_id: String::new(),
         }
     }
 
@@ -135,6 +141,24 @@ impl eframe::App for SdLauncherApp {
             Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
                 self.status = "Launch task stopped unexpectedly.".into();
                 self.launch_rx = None;
+            }
+            _ => {}
+        }
+        let versions_result = self.versions_rx.as_ref().map(|rx| rx.try_recv());
+        match versions_result {
+            Some(Ok(Ok(versions))) => {
+                if self.selected_version_id.is_empty() {
+                    self.selected_version_id = versions.iter().find(|v| v.is_release())
+                        .map(|v| v.id.clone()).unwrap_or_default();
+                }
+                self.available_versions = versions;
+                self.versions_rx = None;
+                self.status = "Minecraft version manifest loaded.".into();
+            }
+            Some(Ok(Err(error))) => { self.status = format!("Could not load versions: {error}"); self.versions_rx = None; }
+            Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+                self.status = "Version list task stopped unexpectedly.".into();
+                self.versions_rx = None;
             }
             _ => {}
         }
@@ -317,7 +341,47 @@ impl eframe::App for SdLauncherApp {
             }
             Page::Versions => {
                 ui.heading("Installed Minecraft Versions");
-                ui.label("Versions detected in the SD Launcher game directory:");
+                ui.label("Choose an official Minecraft Java version. The launcher downloads missing files automatically when you press PLAY.");
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(self.versions_rx.is_none(), egui::Button::new("Refresh official version list")).clicked() {
+                        let (tx, rx) = mpsc::channel();
+                        self.versions_rx = Some(rx);
+                        self.status = "Loading Mojang version manifest...".into();
+                        std::thread::spawn(move || {
+                            let result = (|| -> Result<Vec<sd_launcher_core::minecraft::manifest::VersionRef>, String> {
+                                let runtime = tokio::runtime::Builder::new_multi_thread().enable_all()
+                                    .build().map_err(|e| e.to_string())?;
+                                runtime.block_on(async {
+                                    let manifest = sd_launcher_core::minecraft::manifest::fetch_manifest()
+                                        .await.map_err(|e| e.to_string())?;
+                                    Ok(manifest.versions)
+                                })
+                            })();
+                            let _ = tx.send(result);
+                        });
+                    }
+                    egui::ComboBox::from_id_source("minecraft_version_select")
+                        .selected_text(if self.selected_version_id.is_empty() { "Select version" } else { &self.selected_version_id })
+                        .show_ui(ui, |ui| {
+                            for version in self.available_versions.iter().take(100) {
+                                ui.selectable_value(&mut self.selected_version_id, version.id.clone(),
+                                    format!("{} ({})", version.id, version.kind));
+                            }
+                        });
+                    if ui.button("Apply to selected profile").clicked() {
+                        if let Some(id) = self.state.installations.selected.clone() {
+                            if let Ok(profile) = self.state.installations.get_mut(&id) {
+                                profile.version_id = self.selected_version_id.clone();
+                                let _ = self.state.installations.save(&self.state.layout);
+                                self.status = format!("Profile version set to {}. Press PLAY to install and launch.", self.selected_version_id);
+                            }
+                        } else {
+                            self.status = "Create or select an installation profile first.".into();
+                        }
+                    }
+                });
+                ui.separator();
+                ui.label("Installed versions in the SD Launcher game directory:");
                 let versions_dir = self.state.layout.versions.clone();
                 if let Ok(entries) = std::fs::read_dir(&versions_dir) {
                     let mut found = Vec::new();
