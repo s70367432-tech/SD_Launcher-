@@ -110,16 +110,15 @@ impl SdLauncherApp {
 
 impl eframe::App for SdLauncherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if let Some(rx) = &self.launch_rx {
-            match rx.try_recv() {
-                Ok(Ok(message)) => { self.status = message; self.launch_rx = None; }
-                Ok(Err(error)) => { self.status = format!("Launch failed: {error}"); self.launch_rx = None; }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    self.status = "Launch task stopped unexpectedly.".into();
-                    self.launch_rx = None;
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+        let launch_result = self.launch_rx.as_ref().map(|rx| rx.try_recv());
+        match launch_result {
+            Some(Ok(Ok(message))) => { self.status = message; self.launch_rx = None; }
+            Some(Ok(Err(error))) => { self.status = format!("Launch failed: {error}"); self.launch_rx = None; }
+            Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+                self.status = "Launch task stopped unexpectedly.".into();
+                self.launch_rx = None;
             }
+            _ => {}
         }
         Self::apply_theme(ctx);
 
@@ -208,6 +207,8 @@ impl eframe::App for SdLauncherApp {
                                                 target_os: "windows",
                                             }
                                         ).map_err(|e| e.to_string())?;
+                                        std::fs::create_dir_all(&plan.working_directory)
+                                            .map_err(|e| format!("Could not create game directory: {e}"))?;
                                         let mut command = std::process::Command::new(&plan.java_executable);
                                         command.args(&plan.jvm_args)
                                             .arg(&plan.main_class)
@@ -285,7 +286,7 @@ impl eframe::App for SdLauncherApp {
                     });
                 }
                 if ui.button("Create default profile if missing").clicked() {
-                    self.state.installations.ensure_default(self.recommendation.ram_mb);
+                    self.state.installations.ensure_default(self.recommendation.ram_mb.min(u32::MAX as u64) as u32);
                     let _ = self.state.installations.save(&self.state.layout);
                     self.status = "Profile list refreshed.".into();
                 }
