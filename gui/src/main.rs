@@ -96,6 +96,7 @@ struct SdLauncherApp {
     console_rx: Option<Receiver<(bool, String)>>,
     skin_rx: Option<Receiver<Result<String, String>>>,
     skin_model: String,
+    profile_name: String,
 }
 
 impl SdLauncherApp {
@@ -136,6 +137,7 @@ impl SdLauncherApp {
             console_rx: None,
             skin_rx: None,
             skin_model: "classic".into(),
+            profile_name: String::new(),
         }
     }
 
@@ -501,6 +503,32 @@ impl eframe::App for SdLauncherApp {
                         }
                     });
                 }
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut self.profile_name).hint_text("New profile name").desired_width(220.0));
+                    if ui.button("Create profile").clicked() {
+                        let name = if self.profile_name.trim().is_empty() { "New Installation" } else { self.profile_name.trim() };
+                        let profile = sd_launcher_core::profiles::Installation {
+                            id: uuid::Uuid::new_v4().to_string(),
+                            name: name.to_string(),
+                            version_id: "latest-release".into(),
+                            loader: sd_launcher_core::profiles::ModLoader::Vanilla,
+                            loader_version: None,
+                            java_id: None,
+                            ram_mb: self.recommendation.ram_mb.min(u32::MAX as u64) as u32,
+                            game_dir: None,
+                            jvm_args: Vec::new(),
+                            game_args: Vec::new(),
+                            last_played: None,
+                            created: chrono::Utc::now(),
+                            icon: Some("🎮".into()),
+                        };
+                        self.state.installations.add(profile);
+                        let _ = self.state.installations.save(&self.state.layout);
+                        self.profile_name.clear();
+                        self.status = "New installation profile created.".into();
+                    }
+                });
                 if ui.button("Create default profile if missing").clicked() {
                     self.state.installations.ensure_default(self.recommendation.ram_mb.min(u32::MAX as u64) as u32);
                     let _ = self.state.installations.save(&self.state.layout);
@@ -566,6 +594,11 @@ impl eframe::App for SdLauncherApp {
                             self.status = format!("Selected account: {username}");
                         }
                         if selected { ui.label("✓ Active"); }
+                        if ui.small_button("Delete").clicked() {
+                            let _ = self.state.installations.remove(&id);
+                            let _ = self.state.installations.save(&self.state.layout);
+                            self.status = format!("Profile '{}' deleted.", name);
+                        }
                     });
                 }
             }
