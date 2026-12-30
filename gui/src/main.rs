@@ -91,6 +91,7 @@ struct SdLauncherApp {
     skin_name: String,
     download_progress_rx: Option<Receiver<String>>,
     download_progress: String,
+    download_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl SdLauncherApp {
@@ -127,6 +128,7 @@ impl SdLauncherApp {
             skin_name: String::new(),
             download_progress_rx: None,
             download_progress: String::new(),
+            download_cancel: None,
         }
     }
 
@@ -691,6 +693,8 @@ impl eframe::App for SdLauncherApp {
                                     let (progress_tx, progress_rx) = mpsc::channel::<String>();
                                     self.download_progress_rx = Some(progress_rx);
                                     self.download_progress = "Queued".into();
+                                    let cancel_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                                    self.download_cancel = Some(cancel_flag.clone());
                                     self.status = format!("Preparing download: {}...", hit.title);
                                     std::thread::spawn(move || {
                                         let result = (|| -> Result<String, String> {
@@ -723,7 +727,7 @@ impl eframe::App for SdLauncherApp {
                                                         let speed = (p.bytes_per_sec / 1024.0).max(0.0);
                                                         let _ = progress_sender.send(format!("{} — {} — {:.0} KB/s", p.label, percent, speed));
                                                     });
-                                                sd_launcher_core::download::download_file(&task, Some(callback), None, true)
+                                                sd_launcher_core::download::download_file(&task, Some(callback), Some(cancel_flag), true)
                                                     .await.map_err(|e| e.to_string())?;
                                                 Ok(format!("Installed {} into {}.", hit.title, directory.display()))
                                             })
@@ -813,6 +817,12 @@ impl eframe::App for SdLauncherApp {
                 if self.download_rx.is_some() {
                     ui.label(&self.download_progress);
                     ui.spinner();
+                    if ui.button("Cancel active download").clicked() {
+                        if let Some(flag) = &self.download_cancel {
+                            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                            self.status = "Cancellation requested...".into();
+                        }
+                    }
                 } else if !self.download_progress.is_empty() {
                     ui.label(&self.download_progress);
                     ui.label("Latest download task finished or stopped.");
