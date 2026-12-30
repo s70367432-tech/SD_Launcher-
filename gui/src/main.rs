@@ -628,7 +628,7 @@ impl eframe::App for SdLauncherApp {
             }
             page @ (Page::Mods | Page::ResourcePacks | Page::Shaders) => {
                 ui.heading(page.label());
-                let folder_name = match other {
+                let folder_name = match page {
                     Page::Mods => "mods",
                     Page::ResourcePacks => "resourcepacks",
                     _ => "shaderpacks",
@@ -639,19 +639,19 @@ impl eframe::App for SdLauncherApp {
                         .hint_text("Paste full path to .jar or .zip file").desired_width(420.0));
                     if ui.button("Import file").clicked() {
                         if let Some(profile) = self.state.installations.selected() {
-                            let destination_dir = match other {
+                            let destination_dir = match page {
                                 Page::Mods => profile.mods_dir(&self.state.layout),
                                 Page::ResourcePacks => profile.resourcepacks_dir(&self.state.layout),
                                 _ => profile.shaderpacks_dir(&self.state.layout),
                             };
                             let source = std::path::PathBuf::from(self.import_path.trim());
                             let extension = source.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-                            let valid = match other {
+                            let valid = match page {
                                 Page::Mods => extension == "jar",
                                 _ => extension == "zip",
                             };
                             if !valid {
-                                self.status = if other == Page::Mods {
+                                self.status = if page == Page::Mods {
                                     "Mods must be .jar files.".into()
                                 } else {
                                     "Resource packs and shaders must be .zip files.".into()
@@ -676,7 +676,7 @@ impl eframe::App for SdLauncherApp {
                 });
                 ui.separator();
                 if let Some(profile) = self.state.installations.selected() {
-                    let directory = match other {
+                    let directory = match page {
                         Page::Mods => profile.mods_dir(&self.state.layout),
                         Page::ResourcePacks => profile.resourcepacks_dir(&self.state.layout),
                         _ => profile.shaderpacks_dir(&self.state.layout),
