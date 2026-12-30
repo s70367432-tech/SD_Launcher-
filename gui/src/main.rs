@@ -7,11 +7,13 @@
 //! management, Java detection, live console and Minecraft launch planning.
 
 use eframe::egui;
-use sd_launcher_core::accounts::Account;
+use sd_launcher_core::accounts::{Account, AuthEvent, MicrosoftAccount};
 use sd_launcher_core::optimizer::{self, HardwareInfo, OptimizationProfile};
 use sd_launcher_core::ram;
 use sd_launcher_core::state::AppState;
 use std::sync::mpsc::{self, Receiver};
+
+enum AuthMessage { Event(AuthEvent), Finished(Result<MicrosoftAccount, String>) }
 
 /// Exact 12-section sidebar navigation specified for SD LAUNCHER.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +76,9 @@ struct SdLauncherApp {
     console_filter: String,
     status: String,
     launch_rx: Option<Receiver<Result<String, String>>>,
+    auth_rx: Option<Receiver<AuthMessage>>,
+    auth_code: String,
+    auth_url: String,
 }
 
 impl SdLauncherApp {
@@ -95,6 +100,9 @@ impl SdLauncherApp {
             console_filter: String::new(),
             status: "Ready".into(),
             launch_rx: None,
+            auth_rx: None,
+            auth_code: String::new(),
+            auth_url: String::new(),
         }
     }
 
@@ -119,6 +127,39 @@ impl eframe::App for SdLauncherApp {
                 self.launch_rx = None;
             }
             _ => {}
+        }
+        let auth_messages: Vec<AuthMessage> = self.auth_rx.as_ref()
+            .map(|rx| rx.try_iter().collect()).unwrap_or_default();
+        for message in auth_messages {
+            match message {
+                AuthMessage::Event(event) => match event {
+                    AuthEvent::ShowCode { verification_uri, user_code } => {
+                        self.auth_url = verification_uri;
+                        self.auth_code = user_code;
+                        self.status = "Microsoft sign-in: open the verification page and enter the displayed code.".into();
+                    }
+                    AuthEvent::Waiting => self.status = "Waiting for Microsoft sign-in...".into(),
+                    AuthEvent::Exchanging => self.status = "Connecting Microsoft, Xbox and Minecraft services...".into(),
+                    AuthEvent::Verifying => self.status = "Checking Minecraft Java ownership...".into(),
+                    AuthEvent::Done => self.status = "Microsoft sign-in completed.".into(),
+                    AuthEvent::Error(error) => self.status = format!("Microsoft sign-in: {error}"),
+                },
+                AuthMessage::Finished(result) => {
+                    self.auth_rx = None;
+                    match result {
+                        Ok(account) => {
+                            self.state.accounts.add(Account::Microsoft(account));
+                            match self.state.accounts.save(&self.state.layout) {
+                                Ok(()) => self.status = "Microsoft account saved securely.".into(),
+                                Err(e) => self.status = format!("Account authenticated but could not be saved: {e}"),
+                            }
+                            self.auth_code.clear();
+                            self.auth_url.clear();
+                        }
+                        Err(error) => self.status = format!("Microsoft sign-in failed: {error}"),
+                    }
+                }
+            }
         }
         Self::apply_theme(ctx);
 
@@ -293,7 +334,37 @@ impl eframe::App for SdLauncherApp {
             }
             Page::Accounts => {
                 ui.heading("Accounts");
-                ui.label("Create an Offline account (online multiplayer requires Microsoft login):");
+                ui.label("Microsoft account (official device-code sign-in):");
+                if ui.add_enabled(self.auth_rx.is_none(), egui::Button::new("Sign in with Microsoft")).clicked() {
+                    let (tx, rx) = mpsc::channel();
+                    self.auth_rx = Some(rx);
+                    self.auth_code.clear();
+                    self.auth_url.clear();
+                    self.status = "Requesting Microsoft sign-in code...".into();
+                    std::thread::spawn(move || {
+                        let result = (|| -> Result<MicrosoftAccount, String> {
+                            let runtime = tokio::runtime::Builder::new_multi_thread()
+                                .enable_all().build().map_err(|e| e.to_string())?;
+                            let event_tx = tx.clone();
+                            let listener = move |event| { let _ = event_tx.send(AuthMessage::Event(event)); };
+                            runtime.block_on(sd_launcher_core::accounts::microsoft::authenticate(
+                                sd_launcher_core::accounts::microsoft::DEFAULT_CLIENT_ID,
+                                sd_launcher_core::accounts::microsoft::SCOPE,
+                                Some(&listener),
+                                600
+                            )).map_err(|e| e.to_string())
+                        })();
+                        let _ = tx.send(AuthMessage::Finished(result));
+                    });
+                }
+                if !self.auth_url.is_empty() {
+                    ui.label("Open this page in your browser:");
+                    ui.hyperlink(&self.auth_url);
+                    ui.label("Enter this code:");
+                    ui.monospace(&self.auth_code);
+                }
+                ui.separator();
+                ui.label("Create an Offline account (offline play only; online services require Microsoft login):");
                 ui.horizontal(|ui| {
                     ui.text_edit_singleline(&mut self.offline_name);
                     if ui.button("Create Offline").clicked() {
