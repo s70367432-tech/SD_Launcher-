@@ -87,6 +87,7 @@ struct SdLauncherApp {
     versions_rx: Option<Receiver<Result<Vec<sd_launcher_core::minecraft::manifest::VersionRef>, String>>>,
     available_versions: Vec<sd_launcher_core::minecraft::manifest::VersionRef>,
     selected_version_id: String,
+    import_path: String,
 }
 
 impl SdLauncherApp {
@@ -119,6 +120,7 @@ impl SdLauncherApp {
             versions_rx: None,
             available_versions: Vec::new(),
             selected_version_id: String::new(),
+            import_path: String::new(),
         }
     }
 
@@ -626,7 +628,72 @@ impl eframe::App for SdLauncherApp {
             }
             Page::Mods | Page::ResourcePacks | Page::Shaders => {
                 ui.heading(other.label());
-                ui.label("Project discovery is available in the Modrinth browser. Local import and one-click installation are the next integration step.");
+                let folder_name = match other {
+                    Page::Mods => "mods",
+                    Page::ResourcePacks => "resourcepacks",
+                    _ => "shaderpacks",
+                };
+                ui.label(format!("Local {folder_name} for the selected installation."));
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut self.import_path)
+                        .hint_text("Paste full path to .jar or .zip file").desired_width(420.0));
+                    if ui.button("Import file").clicked() {
+                        if let Some(profile) = self.state.installations.selected() {
+                            let destination_dir = match other {
+                                Page::Mods => profile.mods_dir(&self.state.layout),
+                                Page::ResourcePacks => profile.resourcepacks_dir(&self.state.layout),
+                                _ => profile.shaderpacks_dir(&self.state.layout),
+                            };
+                            let source = std::path::PathBuf::from(self.import_path.trim());
+                            let extension = source.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+                            let valid = match other {
+                                Page::Mods => extension == "jar",
+                                _ => extension == "zip",
+                            };
+                            if !valid {
+                                self.status = if other == Page::Mods {
+                                    "Mods must be .jar files.".into()
+                                } else {
+                                    "Resource packs and shaders must be .zip files.".into()
+                                };
+                            } else if !source.is_file() {
+                                self.status = "File not found. Check the full file path.".into();
+                            } else {
+                                let _ = std::fs::create_dir_all(&destination_dir);
+                                let destination = destination_dir.join(source.file_name().unwrap_or_default());
+                                match std::fs::copy(&source, &destination) {
+                                    Ok(_) => {
+                                        self.status = format!("Imported {}.", destination.display());
+                                        self.import_path.clear();
+                                    }
+                                    Err(e) => self.status = format!("Import failed: {e}"),
+                                }
+                            }
+                        } else {
+                            self.status = "Create or select an installation profile first.".into();
+                        }
+                    }
+                });
+                ui.separator();
+                if let Some(profile) = self.state.installations.selected() {
+                    let directory = match other {
+                        Page::Mods => profile.mods_dir(&self.state.layout),
+                        Page::ResourcePacks => profile.resourcepacks_dir(&self.state.layout),
+                        _ => profile.shaderpacks_dir(&self.state.layout),
+                    };
+                    ui.small(format!("Folder: {}", directory.display()));
+                    if let Ok(entries) = std::fs::read_dir(&directory) {
+                        for entry in entries.flatten() {
+                            if entry.path().is_file() {
+                                ui.label(entry.file_name().to_string_lossy());
+                            }
+                        }
+                    } else {
+                        ui.label("No files installed yet.");
+                    }
+                } else {
+                    ui.label("Select an installation profile to view its files.");
+                }
             }
             Page::Downloads => {
                 ui.heading("Downloads");
