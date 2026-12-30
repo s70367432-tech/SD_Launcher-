@@ -83,6 +83,7 @@ struct SdLauncherApp {
     modrinth_type: String,
     modrinth_rx: Option<Receiver<Result<Vec<sd_launcher_core::modrinth::SearchHit>, String>>>,
     modrinth_results: Vec<sd_launcher_core::modrinth::SearchHit>,
+    download_rx: Option<Receiver<Result<String, String>>>,
 }
 
 impl SdLauncherApp {
@@ -111,6 +112,7 @@ impl SdLauncherApp {
             modrinth_type: "Mod".into(),
             modrinth_rx: None,
             modrinth_results: Vec::new(),
+            download_rx: None,
         }
     }
 
@@ -133,6 +135,16 @@ impl eframe::App for SdLauncherApp {
             Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
                 self.status = "Launch task stopped unexpectedly.".into();
                 self.launch_rx = None;
+            }
+            _ => {}
+        }
+        let download_result = self.download_rx.as_ref().map(|rx| rx.try_recv());
+        match download_result {
+            Some(Ok(Ok(message))) => { self.status = message; self.download_rx = None; }
+            Some(Ok(Err(error))) => { self.status = format!("Download failed: {error}"); self.download_rx = None; }
+            Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+                self.status = "Download task stopped unexpectedly.".into();
+                self.download_rx = None;
             }
             _ => {}
         }
@@ -491,7 +503,7 @@ impl eframe::App for SdLauncherApp {
                 });
                 ui.separator();
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    for hit in &self.modrinth_results {
+                    for hit in self.modrinth_results.clone() {
                         ui.group(|ui| {
                             ui.horizontal(|ui| {
                                 ui.strong(&hit.title);
@@ -501,6 +513,49 @@ impl eframe::App for SdLauncherApp {
                             });
                             ui.label(&hit.description);
                             ui.small(format!("Downloads: {}", hit.downloads));
+                            let installable = ["mod", "resourcepack", "shader"].contains(&hit.project_type.as_str());
+                            if ui.add_enabled(installable && self.download_rx.is_none(),
+                                egui::Button::new("Install latest file")).clicked() {
+                                if let Some(profile) = self.state.installations.selected().cloned() {
+                                    let layout = self.state.layout.clone();
+                                    let (tx, rx) = mpsc::channel();
+                                    self.download_rx = Some(rx);
+                                    self.status = format!("Preparing download: {}...", hit.title);
+                                    std::thread::spawn(move || {
+                                        let result = (|| -> Result<String, String> {
+                                            let runtime = tokio::runtime::Builder::new_multi_thread()
+                                                .enable_all().build().map_err(|e| e.to_string())?;
+                                            runtime.block_on(async move {
+                                                let client = sd_launcher_core::modrinth::ModrinthClient::new();
+                                                let versions = client.project_versions(&hit.project_id)
+                                                    .await.map_err(|e| e.to_string())?;
+                                                let version = versions.first()
+                                                    .ok_or_else(|| "No downloadable version was found.".to_string())?;
+                                                let file = version.files.iter().find(|f| f.primary)
+                                                    .or_else(|| version.files.first())
+                                                    .ok_or_else(|| "This project version has no downloadable file.".to_string())?;
+                                                let directory = match hit.project_type.as_str() {
+                                                    "mod" => profile.mods_dir(&layout),
+                                                    "resourcepack" => profile.resourcepacks_dir(&layout),
+                                                    "shader" => profile.shaderpacks_dir(&layout),
+                                                    _ => return Err("Modpacks are not yet installable from this screen.".into()),
+                                                };
+                                                std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
+                                                let destination = directory.join(&file.filename);
+                                                let task = sd_launcher_core::download::DownloadTask::new(
+                                                    file.url.clone(), destination, format!("Modrinth: {}", hit.title)
+                                                );
+                                                sd_launcher_core::download::download_file(&task, None, None, true)
+                                                    .await.map_err(|e| e.to_string())?;
+                                                Ok(format!("Installed {} into {}.", hit.title, directory.display()))
+                                            })
+                                        })();
+                                        let _ = tx.send(result);
+                                    });
+                                } else {
+                                    self.status = "Create or select an installation profile before installing projects.".into();
+                                }
+                            }
                         });
                     }
                 });
