@@ -104,6 +104,7 @@ struct SdLauncherApp {
     skin_rx: Option<Receiver<Result<String, String>>>,
     skin_model: String,
     profile_name: String,
+    java_runtimes: Vec<sd_launcher_core::java::JavaRuntime>,
 }
 
 impl SdLauncherApp {
@@ -145,6 +146,7 @@ impl SdLauncherApp {
             skin_rx: None,
             skin_model: "classic".into(),
             profile_name: String::new(),
+            java_runtimes: sd_launcher_core::java::detect_java_runtimes(),
         }
     }
 
@@ -745,6 +747,22 @@ impl eframe::App for SdLauncherApp {
                 ui.label(format!("GPU: {}", self.hardware.gpu_name));
                 ui.label(format!("RAM: {} MB total, {} MB available", self.hardware.total_ram_mb, self.hardware.available_ram_mb));
                 ui.label(format!("OS: {} {}", self.hardware.os_name, self.hardware.os_version));
+                ui.separator();
+                ui.heading("Java Runtime Manager");
+                if ui.button("Refresh Java detection").clicked() {
+                    self.java_runtimes = sd_launcher_core::java::detect_java_runtimes();
+                    self.status = format!("Detected {} Java runtime(s).", self.java_runtimes.len());
+                }
+                if self.java_runtimes.is_empty() {
+                    ui.label("No Java runtime detected. Install a compatible 64-bit Java version to play Minecraft.");
+                } else {
+                    for runtime in &self.java_runtimes {
+                        ui.group(|ui| {
+                            ui.label(format!("{} — {} — {}", runtime.name, runtime.arch, runtime.source));
+                            ui.small(runtime.executable.display().to_string());
+                        });
+                    }
+                }
                 ui.separator();
                 ui.label("Optimization notes:");
                 for note in &self.recommendation.performance_notes { ui.label(format!("• {note}")); }
