@@ -145,6 +145,60 @@ impl eframe::App for SdLauncherApp {
                     self.status = "Select an installed profile and account to launch Minecraft.".into();
                 }
             }
+            Page::Versions => {
+                ui.heading("Installed Minecraft Versions");
+                ui.label("Versions detected in the SD Launcher game directory:");
+                let versions_dir = self.state.layout.versions.clone();
+                if let Ok(entries) = std::fs::read_dir(&versions_dir) {
+                    let mut found = Vec::new();
+                    for entry in entries.flatten() {
+                        let path = entry.path();
+                        if path.is_dir() {
+                            let id = entry.file_name().to_string_lossy().to_string();
+                            let jar = path.join(format!("{id}.jar"));
+                            if jar.is_file() { found.push(id); }
+                        }
+                    }
+                    found.sort();
+                    if found.is_empty() { ui.label("No installed versions found yet. Use the Install action after version browser is connected."); }
+                    for id in found { ui.horizontal(|ui| { ui.label("Minecraft"); ui.monospace(id); }); }
+                } else { ui.label("Could not read versions directory."); }
+                ui.small(format!("Game data: {}", versions_dir.display()));
+            }
+            Page::Installations => {
+                ui.heading("Installations / Profiles");
+                ui.label("Choose a profile and adjust its Java heap allocation.");
+                let profiles: Vec<(String, String, String, u32)> = self.state.installations.installations.iter()
+                    .map(|p| (p.id.clone(), p.name.clone(), p.version_id.clone(), p.ram_mb)).collect();
+                for (id, name, version, ram_mb) in profiles {
+                    let selected = self.state.installations.selected.as_deref() == Some(id.as_str());
+                    ui.group(|ui| {
+                        ui.horizontal(|ui| {
+                            if ui.selectable_label(selected, &name).clicked() {
+                                let _ = self.state.installations.set_selected(&id);
+                                let _ = self.state.installations.save(&self.state.layout);
+                            }
+                            ui.label(format!("Minecraft: {version}"));
+                        });
+                        ui.label(format!("Allocated RAM: {ram_mb} MB"));
+                        if selected {
+                            let mut value = ram_mb as i32;
+                            if ui.add(egui::Slider::new(&mut value, 512..=4096).text("RAM (MB)")).changed() {
+                                if let Ok(profile) = self.state.installations.get_mut(&id) {
+                                    profile.ram_mb = value as u32;
+                                    let _ = self.state.installations.save(&self.state.layout);
+                                    self.status = format!("RAM set to {} MB", value);
+                                }
+                            }
+                        }
+                    });
+                }
+                if ui.button("Create default profile if missing").clicked() {
+                    self.state.installations.ensure_default(self.recommendation.ram_mb);
+                    let _ = self.state.installations.save(&self.state.layout);
+                    self.status = "Profile list refreshed.".into();
+                }
+            }
             Page::Accounts => {
                 ui.heading("Accounts");
                 ui.label("Create an Offline account (online multiplayer requires Microsoft login):");
