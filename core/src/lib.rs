@@ -28,6 +28,7 @@ pub mod java;
 pub mod loaders;
 pub mod minecraft;
 pub mod modrinth;
+pub mod modrinth_pack;
 pub mod mods;
 pub mod optimizer;
 pub mod paths;
