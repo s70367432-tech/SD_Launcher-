@@ -893,7 +893,7 @@ impl eframe::App for SdLauncherApp {
                                     self.download_cancel = Some(cancel_flag.clone());
                                     self.status = format!("Preparing download: {}...", hit.title);
                                     std::thread::spawn(move || {
-                                        let result = (|| -> Result<String, String> {
+                                        let result = (|| -> Result<DownloadFinished, String> {
                                             let runtime = tokio::runtime::Builder::new_multi_thread()
                                                 .enable_all().build().map_err(|e| e.to_string())?;
                                             runtime.block_on(async move {
