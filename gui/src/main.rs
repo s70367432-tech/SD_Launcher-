@@ -485,8 +485,18 @@ impl eframe::App for SdLauncherApp {
                     }
                 });
                 ui.separator();
-                for acc in self.state.accounts.all() {
-                    ui.label(format!("{} ({})", acc.username(), if acc.is_offline() { "Offline" } else { "Microsoft" }));
+                let accounts: Vec<(String, String, bool)> = self.state.accounts.all().iter()
+                    .map(|a| (a.id().to_string(), a.username().to_string(), a.is_offline())).collect();
+                for (id, username, offline) in accounts {
+                    let selected = self.state.accounts.selected.as_deref() == Some(id.as_str());
+                    ui.horizontal(|ui| {
+                        if ui.selectable_label(selected, format!("{} ({})", username, if offline { "Offline" } else { "Microsoft" })).clicked() {
+                            let _ = self.state.accounts.set_selected(&id);
+                            let _ = self.state.accounts.save(&self.state.layout);
+                            self.status = format!("Selected account: {username}");
+                        }
+                        if selected { ui.label("✓ Active"); }
+                    });
                 }
             }
             Page::Console => {
@@ -545,9 +555,10 @@ impl eframe::App for SdLauncherApp {
                 if ui.button("Apply recommended RAM to selected profile").clicked() {
                     if let Some(id) = self.state.installations.selected.clone() {
                         if let Ok(profile) = self.state.installations.get_mut(&id) {
-                            profile.ram_mb = self.recommendation.ram_mb.min(u32::MAX as u64) as u32;
+                            let applied = self.recommendation.ram_mb.min(u32::MAX as u64) as u32;
+                            profile.ram_mb = applied;
                             let _ = self.state.installations.save(&self.state.layout);
-                            self.status = format!("Recommended RAM {} MB applied.", profile.ram_mb);
+                            self.status = format!("Recommended RAM {} MB applied.", applied);
                         }
                     } else { self.status = "Select an installation profile first.".into(); }
                 }
