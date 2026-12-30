@@ -11,6 +11,7 @@ use sd_launcher_core::accounts::Account;
 use sd_launcher_core::optimizer::{self, HardwareInfo, OptimizationProfile};
 use sd_launcher_core::ram;
 use sd_launcher_core::state::AppState;
+use std::sync::mpsc::{self, Receiver};
 
 /// Exact 12-section sidebar navigation specified for SD LAUNCHER.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +73,7 @@ struct SdLauncherApp {
     offline_name: String,
     console_filter: String,
     status: String,
+    launch_rx: Option<Receiver<Result<String, String>>>,
 }
 
 impl SdLauncherApp {
@@ -92,6 +94,7 @@ impl SdLauncherApp {
             offline_name: String::new(),
             console_filter: String::new(),
             status: "Ready".into(),
+            launch_rx: None,
         }
     }
 
@@ -107,6 +110,17 @@ impl SdLauncherApp {
 
 impl eframe::App for SdLauncherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if let Some(rx) = &self.launch_rx {
+            match rx.try_recv() {
+                Ok(Ok(message)) => { self.status = message; self.launch_rx = None; }
+                Ok(Err(error)) => { self.status = format!("Launch failed: {error}"); self.launch_rx = None; }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.status = "Launch task stopped unexpectedly.".into();
+                    self.launch_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
         Self::apply_theme(ctx);
 
         egui::SidePanel::left("sidebar")
@@ -141,8 +155,85 @@ impl eframe::App for SdLauncherApp {
                     self.recommendation.tier, self.hardware.cpu_name, self.hardware.cpu_cores
                 ));
                 ui.add_space(16.0);
-                if ui.button("PLAY").clicked() {
-                    self.status = "Select an installed profile and account to launch Minecraft.".into();
+                let can_launch = self.state.installations.selected().is_some()
+                    && self.state.accounts.selected().is_some()
+                    && self.launch_rx.is_none();
+                if ui.add_enabled(can_launch, egui::Button::new("PLAY")).clicked() {
+                    let profile = self.state.installations.selected().cloned();
+                    let account = self.state.accounts.selected().cloned();
+                    if let (Some(profile), Some(account)) = (profile, account) {
+                        if profile.loader != sd_launcher_core::profiles::ModLoader::Vanilla {
+                            self.status = "This profile uses a mod loader. Vanilla launch is enabled first; loader installation is coming next.".into();
+                        } else {
+                            let layout = self.state.layout.clone();
+                            let (tx, rx) = mpsc::channel();
+                            self.launch_rx = Some(rx);
+                            self.status = "Preparing Minecraft: checking Java and downloading required files...".into();
+                            std::thread::spawn(move || {
+                                let result = (|| -> Result<String, String> {
+                                    let runtime = tokio::runtime::Builder::new_multi_thread()
+                                        .enable_all().build().map_err(|e| e.to_string())?;
+                                    runtime.block_on(async move {
+                                        let manifest = sd_launcher_core::minecraft::manifest::fetch_manifest()
+                                            .await.map_err(|e| e.to_string())?;
+                                        let wanted = if profile.version_id == "latest-release" {
+                                            manifest.latest.release.clone()
+                                        } else if profile.version_id == "latest-snapshot" {
+                                            manifest.latest.snapshot.clone()
+                                        } else {
+                                            profile.version_id.clone()
+                                        };
+                                        let version_ref = manifest.versions.iter()
+                                            .find(|v| v.id == wanted)
+                                            .ok_or_else(|| format!("Minecraft version '{wanted}' was not found in Mojang's manifest"))?;
+                                        let version = sd_launcher_core::minecraft::manifest::fetch_version_json(&version_ref.url)
+                                            .await.map_err(|e| e.to_string())?;
+                                        let runtimes = sd_launcher_core::java::detect_java_runtimes();
+                                        let java = sd_launcher_core::java::select_best_runtime(&runtimes, version.required_java_major())
+                                            .ok_or_else(|| format!("Java {} or newer was not found. Install a compatible 64-bit Java runtime and try again.", version.required_java_major()))?;
+                                        let install = sd_launcher_core::minecraft::version::install_version(
+                                            &version, &layout, &sd_launcher_core::minecraft::libraries::RuleContext::windows(),
+                                            None, None
+                                        ).await.map_err(|e| e.to_string())?;
+                                        let plan = sd_launcher_core::minecraft::launch::build_launch_plan(
+                                            &sd_launcher_core::minecraft::launch::LaunchRequest {
+                                                installation: &profile,
+                                                version: &version,
+                                                account: &account,
+                                                java: &java,
+                                                layout: &layout,
+                                                natives_dir: install.natives_dir,
+                                                classpath: install.classpath,
+                                                resolution: None,
+                                                target_os: "windows",
+                                            }
+                                        ).map_err(|e| e.to_string())?;
+                                        let mut command = std::process::Command::new(&plan.java_executable);
+                                        command.args(&plan.jvm_args)
+                                            .arg(&plan.main_class)
+                                            .args(&plan.game_args)
+                                            .current_dir(&plan.working_directory)
+                                            .stdout(std::process::Stdio::null())
+                                            .stderr(std::process::Stdio::null());
+                                        #[cfg(windows)]
+                                        {
+                                            use std::os::windows::process::CommandExt;
+                                            command.creation_flags(0x08000000);
+                                        }
+                                        command.spawn().map_err(|e| format!("Could not start Java: {e}"))?;
+                                        Ok(format!("Minecraft {} started successfully.", plan.version_id))
+                                    })
+                                })();
+                                let _ = tx.send(result);
+                            });
+                        }
+                    }
+                }
+                if self.state.accounts.selected().is_none() {
+                    ui.label("Select or create an account in Accounts before playing.");
+                }
+                if self.state.installations.selected().is_none() {
+                    ui.label("Create or select an installation profile first.");
                 }
             }
             Page::Versions => {
