@@ -117,6 +117,23 @@ impl SdLauncherApp {
         let mem = ram::detect_memory();
         let hardware = optimizer::scan_hardware();
         let recommendation = optimizer::recommend(&hardware);
+
+        // Load Mojang's official version manifest automatically on startup so
+        // the version picker is ready without requiring a manual refresh.
+        let (versions_tx, versions_rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let result = (|| -> Result<Vec<sd_launcher_core::minecraft::manifest::VersionRef>, String> {
+                let runtime = tokio::runtime::Builder::new_multi_thread()
+                    .enable_all().build().map_err(|e| e.to_string())?;
+                runtime.block_on(async {
+                    let manifest = sd_launcher_core::minecraft::manifest::fetch_manifest()
+                        .await.map_err(|e| e.to_string())?;
+                    Ok(manifest.versions)
+                })
+            })();
+            let _ = versions_tx.send(result);
+        });
+
         Self {
             page: Page::Home,
             state,
@@ -135,7 +152,7 @@ impl SdLauncherApp {
             modrinth_rx: None,
             modrinth_results: Vec::new(),
             download_rx: None,
-            versions_rx: None,
+            versions_rx: Some(versions_rx),
             available_versions: Vec::new(),
             selected_version_id: String::new(),
             import_path: String::new(),
@@ -544,7 +561,7 @@ impl eframe::App for SdLauncherApp {
                         }
                     }
                     found.sort();
-                    if found.is_empty() { ui.label("No installed versions found yet. Use the Install action after version browser is connected."); }
+                    if found.is_empty() { ui.label("No versions are installed in this launcher yet. Choose an official version above, apply it to a profile, then press PLAY to download and install it."); }
                     for id in found { ui.horizontal(|ui| { ui.label("Minecraft"); ui.monospace(id); }); }
                 } else { ui.label("Could not read versions directory."); }
                 ui.small(format!("Game data: {}", versions_dir.display()));
