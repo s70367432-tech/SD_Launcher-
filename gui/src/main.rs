@@ -103,6 +103,7 @@ struct SdLauncherApp {
     console_rx: Option<Receiver<(bool, String)>>,
     skin_rx: Option<Receiver<Result<String, String>>>,
     skin_model: String,
+    selected_skin_preview: Option<std::path::PathBuf>,
     profile_name: String,
     java_runtimes: Vec<sd_launcher_core::java::JavaRuntime>,
 }
@@ -145,6 +146,7 @@ impl SdLauncherApp {
             console_rx: None,
             skin_rx: None,
             skin_model: "classic".into(),
+            selected_skin_preview: None,
             profile_name: String::new(),
             java_runtimes: sd_launcher_core::java::detect_java_runtimes(),
         }
@@ -850,20 +852,71 @@ impl eframe::App for SdLauncherApp {
                     }
                 }
                 ui.separator();
-                ui.label("Saved skins:");
-                if let Ok(entries) = std::fs::read_dir(&self.state.layout.skins) {
-                    for entry in entries.flatten() {
-                        if entry.path().extension().and_then(|x| x.to_str()) == Some("png") {
-                            ui.horizontal(|ui| {
-                                ui.label(entry.file_name().to_string_lossy().to_string());
-                                if ui.button("Open folder").clicked() {
-                                    #[cfg(windows)]
-                                    { let _ = std::process::Command::new("explorer").arg(&self.state.layout.skins).spawn(); }
-                                }
-                            });
+                ui.label("Saved skins — select a skin to see its 3D preview:");
+                let mut saved_skins: Vec<std::path::PathBuf> = std::fs::read_dir(&self.state.layout.skins)
+                    .into_iter().flatten().flatten().map(|entry| entry.path())
+                    .filter(|path| path.extension().and_then(|x| x.to_str()).map(|x| x.eq_ignore_ascii_case("png")).unwrap_or(false))
+                    .collect();
+                saved_skins.sort();
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        for path in &saved_skins {
+                            let name = path.file_name().unwrap_or_default().to_string_lossy();
+                            let selected = self.selected_skin_preview.as_ref() == Some(path);
+                            if ui.selectable_label(selected, name.as_ref()).clicked() {
+                                self.selected_skin_preview = Some(path.clone());
+                            }
                         }
-                    }
-                }
+                        if ui.button("Open skins folder").clicked() {
+                            #[cfg(windows)]
+                            { let _ = std::process::Command::new("explorer").arg(&self.state.layout.skins).spawn(); }
+                        }
+                    });
+                    ui.separator();
+                    ui.vertical(|ui| {
+                        ui.strong("3D Skin Preview");
+                        if let Some(path) = self.selected_skin_preview.clone() {
+                            match image::open(&path) {
+                                Ok(image) => {
+                                    let rgba = image.to_rgba8();
+                                    if rgba.width() >= 64 && rgba.height() >= 64 {
+                                        let pixel = |x: u32, y: u32| {
+                                            let p = rgba.get_pixel(x.min(rgba.width()-1), y.min(rgba.height()-1));
+                                            egui::Color32::from_rgba_unmultiplied(p[0], p[1], p[2], p[3])
+                                        };
+                                        let head = pixel(8, 8);
+                                        let body = pixel(20, 20);
+                                        let arm = pixel(44, 20);
+                                        let leg = pixel(4, 20);
+                                        let (rect, _) = ui.allocate_exact_size(egui::vec2(260.0, 300.0), egui::Sense::hover());
+                                        let painter = ui.painter_at(rect);
+                                        let cx = rect.center().x;
+                                        let top = rect.top() + 18.0;
+                                        let cube = |p: &egui::Painter, x: f32, y: f32, w: f32, h: f32, d: f32, c: egui::Color32| {
+                                            let shade = |k: f32| egui::Color32::from_rgb((c.r() as f32*k) as u8,(c.g() as f32*k) as u8,(c.b() as f32*k) as u8);
+                                            let front = vec![egui::pos2(x-w/2.0,y),egui::pos2(x+w/2.0,y),egui::pos2(x+w/2.0,y+h),egui::pos2(x-w/2.0,y+h)];
+                                            let side = vec![egui::pos2(x+w/2.0,y),egui::pos2(x+w/2.0-d,y-d/2.0),egui::pos2(x+w/2.0-d,y+h-d/2.0),egui::pos2(x+w/2.0,y+h)];
+                                            let topf = vec![egui::pos2(x-w/2.0,y),egui::pos2(x+w/2.0,y),egui::pos2(x+w/2.0-d,y-d/2.0),egui::pos2(x-w/2.0-d,y-d/2.0)];
+                                            p.add(egui::Shape::convex_polygon(topf,shade(1.15),egui::Stroke::new(1.0,egui::Color32::BLACK)));
+                                            p.add(egui::Shape::convex_polygon(side,shade(0.65),egui::Stroke::new(1.0,egui::Color32::BLACK)));
+                                            p.add(egui::Shape::convex_polygon(front,c,egui::Stroke::new(1.0,egui::Color32::BLACK)));
+                                        };
+                                        cube(&painter,cx,top+5.0,48.0,48.0,10.0,head);
+                                        cube(&painter,cx,top+58.0,42.0,68.0,9.0,body);
+                                        cube(&painter,cx-34.0,top+59.0,16.0,65.0,5.0,arm);
+                                        cube(&painter,cx+34.0,top+59.0,16.0,65.0,5.0,arm);
+                                        cube(&painter,cx-12.0,top+132.0,18.0,75.0,5.0,leg);
+                                        cube(&painter,cx+12.0,top+132.0,18.0,75.0,5.0,leg);
+                                        ui.small(format!("{} × {} PNG",rgba.width(),rgba.height()));
+                                    } else { ui.colored_label(egui::Color32::YELLOW,"Skin PNG must be at least 64 × 64."); }
+                                }
+                                Err(error) => { ui.colored_label(egui::Color32::RED,format!("Preview failed: {error}")); }
+                            }
+                        } else {
+                            ui.label("Import a skin, then select it here.");
+                        }
+                    });
+                });
             }
             Page::Modrinth => {
                 ui.heading("Modrinth Project Browser");
