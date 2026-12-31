@@ -31,6 +31,24 @@ impl AppState {
         let accounts = AccountStore::load(&layout)?;
         let mut installations = InstallationStore::load(&layout)?;
         installations.ensure_default(config.default_ram_mb);
+
+        // Repair a missing/stale selection so every page has an active instance.
+        if installations.selected().is_none() {
+            installations.selected = installations.installations.first().map(|p| p.id.clone());
+        }
+
+        // Create each instance's folders on first launch. Without these folders,
+        // Mods / Resource Packs / Shaders appear empty and imports can fail.
+        for profile in &installations.installations {
+            std::fs::create_dir_all(profile.game_directory(&layout))?;
+            std::fs::create_dir_all(profile.mods_dir(&layout))?;
+            std::fs::create_dir_all(profile.resourcepacks_dir(&layout))?;
+            std::fs::create_dir_all(profile.shaderpacks_dir(&layout))?;
+        }
+
+        // Persist the generated default profile and any repaired selection.
+        installations.save(&layout)?;
+
         Ok(Self {
             layout,
             config,
