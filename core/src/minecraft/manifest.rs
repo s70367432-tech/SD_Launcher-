@@ -43,13 +43,23 @@ impl VersionRef {
 
 /// Fetch the live version manifest.
 pub async fn fetch_manifest() -> Result<VersionManifest> {
-    let txt = reqwest::Client::new().get(MANIFEST_URL).send().await?.text().await?;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(25))
+        .build()?;
+    let txt = client.get(MANIFEST_URL).send().await?
+        .error_for_status()?
+        .text().await?;
     Ok(serde_json::from_str(&txt)?)
 }
 
 /// Fetch a single version's metadata document by URL.
 pub async fn fetch_version_json(url: &str) -> Result<VersionInfo> {
-    let txt = reqwest::Client::new().get(url).send().await?.text().await?;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(25))
+        .build()?;
+    let txt = client.get(url).send().await?
+        .error_for_status()?
+        .text().await?;
     Ok(serde_json::from_str(&txt)?)
 }
 
